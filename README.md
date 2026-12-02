@@ -72,21 +72,13 @@ the game asks the driver for the dedicated one. If it still runs slowly,
 set the game's executable to **High performance** in Windows Settings →
 System → Display → Graphics.
 
-### Widescreen (experimental)
+### Widescreen (temporarily unavailable)
 
-> **Experimental.** Widescreen is new and still being tested. Some stages
-> or effects may show glitches at the sides. It is **off by default**, and
-> turning it off gives you back the original game exactly.
-
-**Settings → Display → Widescreen** (marked **EXPERIMENTAL**) shows more of
-each stage on the left and right (16:9). It also works from **Ctrl+L** during
-play, mid-stage. The choice is saved as `Widescreen` in `config.ini`
-(`[Graphics]`).
-
-The sides are drawn from the stage's own map, so the scenery is complete.
-Enemies and items appear further out to fill them. Where a stage ends, the
-sides stay black; the world map and the menus keep the original 4:3 view.
-Not every boss has been checked in widescreen yet.
+> **Switched off for now.** In 16:9 some stages are not drawn correctly (the
+> end of stage 1-1, for one), so widescreen is unavailable until that is
+> fixed. **Settings → Display → Widescreen** is still listed but greyed out
+> (marked **UNAVAILABLE**), and the game always runs in the original 4:3 view,
+> even if `config.ini` still says `Widescreen = 1` from an earlier version.
 
 ### Fan hacks and MSU-1 music
 
@@ -145,6 +137,10 @@ reopens the setup window: press **Generate & rebuild**. Nothing is deleted;
 `keybinds.ini`) and `rom.cfg` are kept. Untick the box to turn the check off
 (saved in `update.ini`).
 
+The prompt shows what changed in the new version (its release notes) and
+offers **Update now**, **Skip this version** and **Later**. A skipped
+version is not offered again (it is saved in `update.ini`); the next one is.
+
 **Your saves are never lost or broken by an update.** In-game saves and save
 states made by any release keep working in every later one. Before installing,
 the updater copies `build\saves\` to `save-backups\<date>_before_<version>\`
@@ -193,10 +189,12 @@ git -C snesrecomp apply ../patches/snesrecomp-ws-opt-margin.patch
 git -C snesrecomp apply ../patches/snesrecomp-x-rewind-hotkey.patch
 git -C snesrecomp apply ../patches/snesrecomp-x-rom-gate.patch
 git -C snesrecomp apply ../patches/snesrecomp-x-rom-replace.patch
+git -C snesrecomp apply ../patches/snesrecomp-z-path-brackets.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-toggle.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-widescreen.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-x-assist-options.patch
 git -C recomp-ui apply ../patches/recomp-ui-x-host-extras.patch
+git -C recomp-ui apply ../patches/recomp-ui-x-widescreen-lock.patch
 ```
 
 `snesrecomp-raster-oam-and-hdma.patch` is the renderer fix shared with the

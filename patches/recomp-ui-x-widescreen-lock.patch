@@ -1,0 +1,41 @@
+diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
+index 24ad012..a959fa0 100644
+--- a/src/common/backends/imgui/launcher_imgui.cpp
++++ b/src/common/backends/imgui/launcher_imgui.cpp
+@@ -4174,20 +4174,29 @@ static void draw_host_widescreen_row(LauncherModel* m, const LauncherTheme& th)
+         /* Host-owned: read on every draw, written back on change. The
+          * EXPERIMENTAL tag follows the checkbox, so it is part of the
+          * width the row reserves (as in draw_aspect_row). */
++        /* No setter: the port has the mode switched off for now. The row
++         * stays, greyed and not clickable, tagged UNAVAILABLE. */
++        const bool locked = m->host_widescreen_set == NULL;
++        const bool tagged = locked || m->host_widescreen_experimental;
++        const char* tag = locked ? "UNAVAILABLE" : "EXPERIMENTAL";
+         float ctrl_w = cb;
+-        if (m->host_widescreen_experimental)
+-            ctrl_w += px(8) + ImGui::CalcTextSize("EXPERIMENTAL").x;
++        if (tagged)
++            ctrl_w += px(8) + ImGui::CalcTextSize(tag).x;
+         row_label_right("Widescreen", th, ctrl_w);
+         bool ws = m->host_widescreen_get() != 0;
+-        if (ImGui::Checkbox("##host_widescreen", &ws) && m->host_widescreen_set)
++        ImGui::BeginDisabled(locked);
++        if (ImGui::Checkbox("##host_widescreen", &ws) && !locked)
+             m->host_widescreen_set(ws ? 1 : 0);
+-        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
+-        if (m->host_widescreen_experimental) {
++        ImGui::EndDisabled();
++        const ImGuiHoveredFlags hf =
++            ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled;
++        const bool hovered = ImGui::IsItemHovered(hf);
++        if (tagged) {
+             ImGui::SameLine(0, px(8));
+             ImGui::AlignTextToFramePadding();
+-            ImGui::TextColored(col(th.warn), "EXPERIMENTAL");
++            ImGui::TextColored(col(th.warn), "%s", tag);
+         }
+-        if ((hovered || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) &&
++        if ((hovered || ImGui::IsItemHovered(hf)) &&
+             m->host_widescreen_help && m->host_widescreen_help[0])
+             ImGui::SetTooltip("%s", m->host_widescreen_help);
+     }

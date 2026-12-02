@@ -1,0 +1,83 @@
+diff --git a/host/snesrecomp_codegen_host.c b/host/snesrecomp_codegen_host.c
+index c55ff997..5543ac97 100644
+--- a/host/snesrecomp_codegen_host.c
++++ b/host/snesrecomp_codegen_host.c
+@@ -1336,7 +1336,7 @@ static int write_windows_deferred_rebuild_helper(char* err_msg, size_t err_cap)
+              * failure report after the window has gone. */
+             "\"%%CMAKE%%\" --build \"%%BUILD_DIR%%\" --parallel "
+             "--target \"%%TARGET%%\" 2>&1 | "
+-            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$input | Tee-Object -FilePath "
++            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$input | Tee-Object -LiteralPath "
+             "'%%BUILD_DIR%%\\snesrecomp_rebuild.log' -Append\"\r\n"
+             "if errorlevel 1 (\r\n"
+             "  echo.\r\n"
+diff --git a/runner/runner.cmake b/runner/runner.cmake
+index 40c5539a..c49700b7 100644
+--- a/runner/runner.cmake
++++ b/runner/runner.cmake
+@@ -784,12 +784,24 @@ endfunction()
+ # gives above: a sibling ALL target is skipped by `cmake --build --target <exe>`,
+ # which is how the launcher's own Generate & rebuild produces a game.
+ 
++# A directory path as a literal file(GLOB) prefix. GLOB reads [ and ] as a
++# character class, so a game folder such as "Recomps [SNES]" matched nothing
++# and the build lost its generated sources. Each bracket becomes a class that
++# holds only itself.
++function(_snesrecomp_glob_escape in out_var)
++    string(REPLACE "[" "<snesrecomp-lb>" _s "${in}")
++    string(REPLACE "]" "[]]" _s "${_s}")
++    string(REPLACE "<snesrecomp-lb>" "[[]" _s "${_s}")
++    set(${out_var} "${_s}" PARENT_SCOPE)
++endfunction()
++
+ # Immediate subdirectory names of `root` (package ids), sorted. CONFIGURE_DEPENDS
+ # so that creating the first package re-runs configure and trips the guard
+ # rather than waiting for someone to notice at release time.
+ function(_snesrecomp_package_ids root out_var)
+     set(_ids "")
+-    file(GLOB _entries CONFIGURE_DEPENDS LIST_DIRECTORIES true "${root}/*")
++    _snesrecomp_glob_escape("${root}" _root_glob)
++    file(GLOB _entries CONFIGURE_DEPENDS LIST_DIRECTORIES true "${_root_glob}/*")
+     foreach(_e IN LISTS _entries)
+         if(IS_DIRECTORY "${_e}")
+             get_filename_component(_n "${_e}" NAME)
+@@ -1013,7 +1025,8 @@ option(SNESRECOMP_SETUP_HOST
+ # that is a developer who forgot to regenerate, and a silent fallback there
+ # would hand them a binary that cannot play and does not say why.
+ function(snesrecomp_target_generated_code target gen_dir)
+-    file(GLOB _gen_sources CONFIGURE_DEPENDS "${gen_dir}/*.c")
++    _snesrecomp_glob_escape("${gen_dir}" _gen_glob)
++    file(GLOB _gen_sources CONFIGURE_DEPENDS "${_gen_glob}/*.c")
+     if(_gen_sources)
+         if(SNESRECOMP_SETUP_HOST)
+             # Asked for a setup host while generated C is present: the two
+@@ -1070,7 +1083,8 @@ endfunction()
+ # (the runtime then reports "module '<id>' is not part of this build").
+ function(snesrecomp_target_program_module target gen_dir)
+     cmake_parse_arguments(_pm "OPTIONAL" "" "" ${ARGN})
+-    file(GLOB _pm_sources CONFIGURE_DEPENDS "${gen_dir}/*.c")
++    _snesrecomp_glob_escape("${gen_dir}" _pm_glob)
++    file(GLOB _pm_sources CONFIGURE_DEPENDS "${_pm_glob}/*.c")
+     if(NOT _pm_sources)
+         if(_pm_OPTIONAL)
+             message(STATUS "${target}: program module ${gen_dir} not generated; skipped")
+@@ -1098,7 +1112,8 @@ endfunction()
+ # Keep user-added presets in place; updating built-ins must not delete them.
+ function(snesrecomp_target_shader_presets target)
+     set(_presets "${SNESRECOMP_RUNNER_ROOT}/assets/shaders")
+-    file(GLOB_RECURSE _preset_files CONFIGURE_DEPENDS "${_presets}/*")
++    _snesrecomp_glob_escape("${_presets}" _presets_glob)
++    file(GLOB_RECURSE _preset_files CONFIGURE_DEPENDS "${_presets_glob}/*")
+     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_preset_files})
+     add_custom_command(TARGET ${target} POST_BUILD
+         COMMAND ${CMAKE_COMMAND} -E copy_directory
+@@ -1297,7 +1312,8 @@ function(_snesrecomp_check_header_shadowing target)
+         if(NOT _under_src EQUAL 0 AND NOT _under_bin EQUAL 0)
+             continue()
+         endif()
+-        file(GLOB _entries LIST_DIRECTORIES false "${_dir}/*")
++        _snesrecomp_glob_escape("${_dir}" _dir_glob)
++        file(GLOB _entries LIST_DIRECTORIES false "${_dir_glob}/*")
+         foreach(_entry IN LISTS _entries)
+             get_filename_component(_name "${_entry}" NAME)
+             string(TOLOWER "${_name}" _lower)

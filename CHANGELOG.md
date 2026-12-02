@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.2 — 2026-12-02
+
+The game now installs and builds in a folder whose path has square brackets,
+such as "Recomps [SNES]". Before, the first-launch setup stopped with a CMake
+error saying src/gen is empty, because the build read the brackets as a search
+pattern and could not find the code it had just generated from your ROM. Your
+in-game saves and save states keep loading.
+
+Widescreen is switched off for now: in 16:9 some stages are not drawn
+correctly (the end of stage 1-1, for one). Settings -> Display -> Widescreen
+stays listed but greyed out, marked UNAVAILABLE, and the game runs in the
+original 4:3 view even if config.ini still asks for widescreen. It will come
+back once it is fixed.
+
+The update prompt now shows what changed in the new version and offers three
+choices: Update now, Skip this version (that version is not offered again; the
+next one is) and Later. The updater also works in a folder whose path has
+square brackets: before, it skipped the save backup there and stopped before
+reopening the setup. This prompt appears from the next update on; the update
+to this version still uses the previous one.
+
 ## 0.2.1 — 2026-11-27
 
 Fan hacks and MSU-1 music, both chosen in the launcher's Settings (new EXTRAS

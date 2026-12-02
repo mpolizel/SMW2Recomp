@@ -57,12 +57,18 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* Widescreen is switched off for now: in 16:9 the end of stage 1-1 is not
+ * drawn. The launcher keeps the row, greyed out. Set to 0 to bring it back. */
+#define SMW2_WIDESCREEN_LOCKED 1
+
 #ifdef RECOMP_LAUNCHER
 #include "recomp_launcher.h"
 /* The widescreen view is this port's own (native_widescreen); the launcher
  * has no setting for it, so the checkbox reads and writes config.ini here. */
 static int Smw2WidescreenGet(void) { return g_config.widescreen ? 1 : 0; }
+#if !SMW2_WIDESCREEN_LOCKED
 static void Smw2WidescreenSet(int value) { snesrecomp_desktop_set_widescreen(value); }
+#endif
 /* The Assist Tools page lists the cheats (smw2_cheats.c keeps cheats.ini). */
 static RecompLauncherCHostOption s_cheat_rows[kSmw2CheatCount];
 /* The host switches to OpenGL whenever a shader is selected; say so where the
@@ -78,6 +84,13 @@ static void Smw2ConfigureLauncher(RecompLauncherCGameInfo *info)
     info->host_toggle_get = Smw2UpdateGetEnabled;
     info->host_toggle_set = Smw2UpdateSetEnabled;
 #endif
+#if SMW2_WIDESCREEN_LOCKED
+    /* No setter: the launcher draws the row greyed out, tagged UNAVAILABLE. */
+    info->host_widescreen_help =
+        "Temporarily unavailable: in 16:9 some stages are not drawn correctly "
+        "(the end of stage 1-1, for one). It will come back once that is fixed.";
+    info->host_widescreen_get = Smw2WidescreenGet;
+#else
     info->host_widescreen_help =
         "Show more of each stage on the sides (16:9). Still being tested: "
         "some screens may show glitches. Menus and the world map keep the "
@@ -85,6 +98,7 @@ static void Smw2ConfigureLauncher(RecompLauncherCGameInfo *info)
     info->host_widescreen_experimental = 1;
     info->host_widescreen_get = Smw2WidescreenGet;
     info->host_widescreen_set = Smw2WidescreenSet;
+#endif
     const Smw2CheatInfo *cheats = Smw2CheatTable();
     for (int i = 0; i < kSmw2CheatCount; i++) {
         s_cheat_rows[i].label = cheats[i].label;
@@ -162,6 +176,9 @@ static void Smw2AfterConfig(void)
         strcpy(g_config.renderer, "opengl");
         g_config.output_method = kOutputMethod_OpenGL;
     }
+#if SMW2_WIDESCREEN_LOCKED
+    g_config.widescreen = false;
+#endif
     Smw2UpdateCheckOnStart(SNES_GAME_VERSION);
 }
 
@@ -171,6 +188,10 @@ static void Smw2AfterConfig(void)
 static void Smw2PrepareFrame(int dw, int dh, int *w, int *h)
 {
     (void)dw; (void)dh;
+#if SMW2_WIDESCREEN_LOCKED
+    /* Off for everyone, also a config.ini that still says Widescreen = 1. */
+    g_config.widescreen = false;
+#endif
     *w = g_config.widescreen ? 398 : 256;
     *h = 224;
 }

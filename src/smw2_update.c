@@ -9,6 +9,8 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <ctype.h>
+#include <SDL3/SDL_messagebox.h>
 
 #define SMW2_UPDATE_REPO "mpolizel/SMW2Recomp"
 #define SMW2_UPDATE_ASSET_SUFFIX "-windows-x64.zip"
@@ -52,9 +54,9 @@ static const char kUpdaterScript[] =
   "  if (-not $src) { throw 'the update package is empty' }\r\n"
   "  $saves = Join-Path $Root 'build\\saves'\r\n"
   "  $backup = $null\r\n"
-  "  $hashes = { @(Get-ChildItem $saves -Recurse -File | Sort-Object FullName | "
-      "ForEach-Object { $_.FullName + '|' + (Get-FileHash $_.FullName).Hash }) -join \"`n\" }\r\n"
-  "  if (Test-Path $saves) {\r\n"
+  "  $hashes = { @(Get-ChildItem -LiteralPath $saves -Recurse -File | Sort-Object FullName | "
+      "ForEach-Object { $_.FullName + '|' + (Get-FileHash -LiteralPath $_.FullName).Hash }) -join \"`n\" }\r\n"
+  "  if (Test-Path -LiteralPath $saves) {\r\n"
   "    $backup = Join-Path $Root ('save-backups\\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss') + \"_before_$Version\")\r\n"
   "    Write-Host \"Backing up your saves and save states to $backup\"\r\n"
   "    & robocopy.exe $saves $backup /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null\r\n"
@@ -72,20 +74,22 @@ static const char kUpdaterScript[] =
   "  }\r\n"
   "  $romCfg = Join-Path $Root 'rom.cfg'\r\n"
   "  $gameRomCfg = Join-Path $Root 'build\\rom.cfg'\r\n"
-  "  $rootRom = if (Test-Path $romCfg) { (Get-Content $romCfg -Raw).Trim() } else { '' }\r\n"
-  "  if ((-not $rootRom -or -not (Test-Path -LiteralPath $rootRom)) -and (Test-Path $gameRomCfg)) {\r\n"
-  "    $gameRom = (Get-Content $gameRomCfg -Raw).Trim()\r\n"
+  "  $rootRom = if (Test-Path -LiteralPath $romCfg) { (Get-Content -LiteralPath $romCfg -Raw).Trim() } else { '' }\r\n"
+  "  if ((-not $rootRom -or -not (Test-Path -LiteralPath $rootRom)) -and (Test-Path -LiteralPath $gameRomCfg)) {\r\n"
+  "    $gameRom = (Get-Content -LiteralPath $gameRomCfg -Raw).Trim()\r\n"
   "    if ($gameRom -and (Test-Path -LiteralPath $gameRom)) {\r\n"
   "      [IO.File]::WriteAllText($romCfg, $gameRom)\r\n"
   "      Write-Host \"Keeping your ROM: $gameRom\"\r\n"
   "    }\r\n"
   "  }\r\n"
   "  $setup = Join-Path $Root 'SuperMarioWorld2YoshisIslandSNESRecomp.exe'\r\n"
-  "  (Get-Item $setup).LastWriteTime = Get-Date\r\n"
+  "  (Get-Item -LiteralPath $setup).LastWriteTime = Get-Date\r\n"
   "  Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue\r\n"
   "  Write-Host ''\r\n"
   "  Write-Host 'Done. The setup window opens next: press Generate & rebuild to build the new version.'\r\n"
-  "  Start-Process -FilePath $setup -WorkingDirectory $Root\r\n"
+  "  $psi = New-Object System.Diagnostics.ProcessStartInfo $setup\r\n"
+  "  $psi.WorkingDirectory = $Root\r\n"
+  "  [void][System.Diagnostics.Process]::Start($psi)\r\n"
   "  Start-Sleep -Seconds 4\r\n"
   "} catch {\r\n"
   "  Write-Host ''\r\n"
@@ -174,6 +178,137 @@ static int JsonString(const char *from, const char *key, char *out, size_t cap,
   return n > 0;
 }
 
+/* The string value of "key" with its JSON escapes decoded (\n, \", \\,
+ * \uXXXX as UTF-8). An empty or null value gives 0. */
+static void PutUtf8(char *out, size_t *n, size_t cap, unsigned v) {
+  if (v < 0x80) { if (*n + 1 < cap) out[(*n)++] = (char)v; }
+  else if (v < 0x800) {
+    if (*n + 2 < cap) { out[(*n)++] = (char)(0xC0 | (v >> 6)); out[(*n)++] = (char)(0x80 | (v & 0x3F)); }
+  } else if (v < 0x10000) {
+    if (*n + 3 < cap) {
+      out[(*n)++] = (char)(0xE0 | (v >> 12)); out[(*n)++] = (char)(0x80 | ((v >> 6) & 0x3F));
+      out[(*n)++] = (char)(0x80 | (v & 0x3F));
+    }
+  } else if (*n + 4 < cap) {
+    out[(*n)++] = (char)(0xF0 | (v >> 18)); out[(*n)++] = (char)(0x80 | ((v >> 12) & 0x3F));
+    out[(*n)++] = (char)(0x80 | ((v >> 6) & 0x3F)); out[(*n)++] = (char)(0x80 | (v & 0x3F));
+  }
+}
+
+static int Hex4(const char *p, unsigned *v) {
+  *v = 0;
+  for (int i = 0; i < 4; i++) {
+    int c = (unsigned char)p[i];
+    if (!isxdigit(c)) return 0;
+    *v = *v * 16 + (unsigned)(isdigit(c) ? c - '0' : tolower(c) - 'a' + 10);
+  }
+  return 1;
+}
+
+static int JsonStringFull(const char *from, const char *key, char *out, size_t cap) {
+  char pattern[64];
+  snprintf(pattern, sizeof pattern, "\"%s\"", key);
+  const char *p = strstr(from, pattern);
+  if (!p) return 0;
+  p += strlen(pattern);
+  while (*p == ' ' || *p == ':' || *p == '\t') p++;
+  if (*p != '"') return 0;  /* null */
+  p++;
+  size_t n = 0;
+  while (*p && *p != '"') {
+    char c = *p++;
+    if (c != '\\') { if (n + 1 < cap) out[n++] = c; continue; }
+    c = *p;
+    if (!c) break;
+    p++;
+    unsigned v;
+    switch (c) {
+      case 'n': if (n + 1 < cap) out[n++] = '\n'; break;
+      case 'r': break;
+      case 't': if (n + 1 < cap) out[n++] = ' '; break;
+      case 'u':
+        if (!Hex4(p, &v)) break;
+        p += 4;
+        if (v >= 0xD800 && v < 0xDC00 && p[0] == '\\' && p[1] == 'u') {
+          unsigned lo;
+          if (Hex4(p + 2, &lo) && lo >= 0xDC00 && lo < 0xE000) {
+            v = 0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00);
+            p += 6;
+          }
+        }
+        if (v >= 0xD800 && v < 0xE000) v = '?';
+        PutUtf8(out, &n, cap, v);
+        break;
+      default: if (n + 1 < cap) out[n++] = c; break;  /* \" \\ \/ */
+    }
+  }
+  out[n] = 0;
+  return n > 0;
+}
+
+/* Release notes (Markdown) as short plain text for the prompt: the generic
+ * setup-pack paragraph, the donation line and the checksum are left out;
+ * headings, bold, code marks and links become plain words. */
+static void NotesToPlain(const char *md, char *out, size_t cap) {
+  size_t n = 0;
+  int blank = 1;
+  const size_t limit = cap > 1700 ? 1500 : cap - 200;
+  out[0] = 0;
+  while (*md) {
+    const char *eol = strchr(md, '\n');
+    size_t len = eol ? (size_t)(eol - md) : strlen(md);
+    char line[2048];
+    if (len >= sizeof line) len = sizeof line - 1;
+    memcpy(line, md, len);
+    line[len] = 0;
+    md += len + (eol ? 1 : 0);
+    if (strstr(line, "setup pack") || strstr(line, "Buy me a coffee") ||
+        strncmp(line, "SHA-256", 7) == 0)
+      continue;
+    char clean[2048];
+    size_t k = 0;
+    const char *s = line;
+    while (*s == '#') s++;
+    while (*s == ' ') s++;
+    if (s[0] == '-' && s[1] == ' ') {
+      clean[k++] = (char)0xE2; clean[k++] = (char)0x80; clean[k++] = (char)0xA2;  /* bullet */
+      clean[k++] = ' ';
+      s += 2;
+    }
+    while (*s && k + 4 < sizeof clean) {
+      if (s[0] == '*' && s[1] == '*') { s += 2; continue; }
+      if (*s == '`') { s++; continue; }
+      if (*s == '[') {  /* [text](url) -> text */
+        const char *close = strchr(s, ']');
+        if (close && close[1] == '(' && strchr(close, ')')) {
+          for (const char *t = s + 1; t < close && k + 4 < sizeof clean; t++) clean[k++] = *t;
+          s = strchr(close, ')') + 1;
+          continue;
+        }
+      }
+      clean[k++] = *s++;
+    }
+    clean[k] = 0;
+    if (!k) {
+      if (!blank && n + 1 < cap) { out[n++] = '\n'; blank = 1; }
+      continue;
+    }
+    if (n + k + 2 > limit) {
+      const char *more = "...\n(The full notes are on the release page.)\n";
+      if (n + strlen(more) + 1 < cap) { memcpy(out + n, more, strlen(more)); n += strlen(more); }
+      break;
+    }
+    memcpy(out + n, clean, k);
+    n += k;
+    out[n++] = '\n';
+    blank = 0;
+  }
+  while (n && out[n - 1] == '\n') n--;
+  out[n] = 0;
+}
+
+static char s_release_body[65536];
+
 /* "v1.2.3" / "1.2.3" -> comparable integer; 0 when it does not parse. */
 static long VersionValue(const char *s) {
   int a = 0, b = 0, c = 0;
@@ -205,6 +340,8 @@ static int FetchLatest(char *tag, size_t tag_cap, char *url, size_t url_cap) {
   json[n] = 0;
 
   if (!JsonString(json, "tag_name", tag, tag_cap, NULL)) return 0;
+  if (!JsonStringFull(json, "body", s_release_body, sizeof s_release_body))
+    s_release_body[0] = 0;
   const char *p = json;
   char candidate[1024];
   while (JsonString(p, "browser_download_url", candidate, sizeof candidate, &p)) {
@@ -245,6 +382,9 @@ static int StartUpdater(const wchar_t *root, const char *url, const char *tag) {
 void Smw2UpdateCheckOnStart(const char *current_version) {
   wchar_t root[MAX_PATH];
   char tag[64], url[1024];
+  /* A test install can pretend to be older to see the prompt. */
+  const char *pretend = getenv("SMW2_UPDATE_PRETEND_VERSION");
+  if (pretend && VersionValue(pretend)) current_version = pretend;
   if (!current_version || !VersionValue(current_version)) return;  /* "dev" */
   if (!Smw2UpdateGetEnabled()) return;
   /* Started by RecompLauncher: it installs and updates this game itself, from
@@ -267,20 +407,58 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
   fprintf(stderr, "[update] installed %s, latest %s\n", current_version, tag);
   if (VersionValue(tag) <= VersionValue(current_version)) return;
 
-  wchar_t text[1024], wtag[64], wcur[64];
-  MultiByteToWideChar(CP_UTF8, 0, tag, -1, wtag, 64);
-  MultiByteToWideChar(CP_UTF8, 0, current_version, -1, wcur, 64);
-  swprintf(text, 1024,
-           L"Super Mario World 2: Yoshi's Island Recomp %ls is available (you have %ls).\n\n"
-           L"Update now? The game closes, the update is downloaded and installed, "
-           L"and the setup window opens to rebuild the game.\n\n"
-           L"Your in-game saves, save states and settings are kept, and a copy "
-           L"of your saves is made first in the save-backups folder.\n\n"
-           L"You can turn this check off on the launcher's main screen "
-           L"(\"Check for updates on start\", next to \"Skip launcher on boot\").",
-           wtag, wcur);
-  if (MessageBoxW(NULL, text, L"Super Mario World 2: Yoshi's Island Recomp - update available",
-                  MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) != IDYES)
+  {
+    wchar_t path[MAX_PATH], skipped[64] = L"";
+    wchar_t wtag_skip[64];
+    MultiByteToWideChar(CP_UTF8, 0, tag, -1, wtag_skip, 64);
+    if (SettingsPath(path, MAX_PATH))
+      GetPrivateProfileStringW(L"Update", L"SkipVersion", L"", skipped, 64, path);
+    if (skipped[0] && wcscmp(skipped, wtag_skip) == 0) {
+      fprintf(stderr, "[update] %s was skipped by the player\n", tag);
+      return;
+    }
+  }
+
+  /* What changed, then Update now / Skip this version / Later. */
+  static char notes[4096], text[6144];
+  NotesToPlain(s_release_body, notes, sizeof notes);
+  snprintf(text, sizeof text,
+           "Super Mario World 2: Yoshi's Island Recomp %s is available (you have %s).\n\n"
+           "%s%s"
+           "Update now: the game closes, the update is downloaded and installed, "
+           "and the setup window opens to rebuild the game. Your in-game saves, "
+           "save states and settings are kept, and a copy of your saves is made "
+           "first in the save-backups folder.\n\n"
+           "Skip this version: you are not asked about %s again; a newer "
+           "version will still be offered.\n\n"
+           "You can turn this check off on the launcher's main screen "
+           "(\"Check for updates on start\").",
+           tag, current_version, notes[0] ? "What's new:\n" : "",
+           notes[0] ? strcat(notes, "\n\n") : "", tag);
+  const SDL_MessageBoxButtonData buttons[] = {
+    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Update now"},
+    {0, 2, "Skip this version"},
+    {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Later"},
+  };
+  const SDL_MessageBoxData box = {
+    SDL_MESSAGEBOX_INFORMATION | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, NULL,
+    "Super Mario World 2: Yoshi's Island Recomp - update available", text, 3, buttons, NULL};
+  int choice = 0;
+  if (!SDL_ShowMessageBox(&box, &choice)) {
+    wchar_t wtext[6144];
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wtext, 6144);
+    choice = MessageBoxW(NULL, wtext, L"Super Mario World 2: Yoshi's Island Recomp - update available",
+                         MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES ? 1 : 0;
+  }
+  if (choice == 2) {
+    wchar_t path[MAX_PATH], wtag_skip[64];
+    MultiByteToWideChar(CP_UTF8, 0, tag, -1, wtag_skip, 64);
+    if (SettingsPath(path, MAX_PATH))
+      WritePrivateProfileStringW(L"Update", L"SkipVersion", wtag_skip, path);
+    fprintf(stderr, "[update] the player skipped %s\n", tag);
+    return;
+  }
+  if (choice != 1)
     return;
   if (!StartUpdater(root, url, tag)) {
     MessageBoxW(NULL, L"The updater could not be started. The game will run as is.",
