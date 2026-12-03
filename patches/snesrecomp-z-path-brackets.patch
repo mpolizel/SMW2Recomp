@@ -1,16 +1,20 @@
 diff --git a/host/snesrecomp_codegen_host.c b/host/snesrecomp_codegen_host.c
-index c55ff997..5543ac97 100644
+index c55ff997..893e0408 100644
 --- a/host/snesrecomp_codegen_host.c
 +++ b/host/snesrecomp_codegen_host.c
-@@ -1336,7 +1336,7 @@ static int write_windows_deferred_rebuild_helper(char* err_msg, size_t err_cap)
+@@ -1336,8 +1336,10 @@ static int write_windows_deferred_rebuild_helper(char* err_msg, size_t err_cap)
               * failure report after the window has gone. */
              "\"%%CMAKE%%\" --build \"%%BUILD_DIR%%\" --parallel "
              "--target \"%%TARGET%%\" 2>&1 | "
 -            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$input | Tee-Object -FilePath "
-+            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$input | Tee-Object -LiteralPath "
-             "'%%BUILD_DIR%%\\snesrecomp_rebuild.log' -Append\"\r\n"
+-            "'%%BUILD_DIR%%\\snesrecomp_rebuild.log' -Append\"\r\n"
++            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$w = [IO.File]::AppendText($env:BUILD_DIR + '\\snesrecomp_rebuild.log'); "
++            "$f = 0; $input | ForEach-Object { $_; $w.WriteLine($_); "
++            "if ($_ -match '^FAILED: |build stopped|^CMake Error') { $f = 1 } }; "
++            "$w.Close(); exit $f\"\r\n"
              "if errorlevel 1 (\r\n"
              "  echo.\r\n"
+             "  echo Build failed. Fix the errors above, then rebuild manually.\r\n"
 diff --git a/runner/runner.cmake b/runner/runner.cmake
 index 40c5539a..c49700b7 100644
 --- a/runner/runner.cmake

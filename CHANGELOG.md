@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 — 2026-12-03
+
+Generate & rebuild works again. In the previous version it stopped right after
+"Building..." with a Tee-Object error (AmbiguousParameterSet), so the game
+could not be rebuilt from the launcher, also after an update. A build that
+fails now stops with "Build failed" and its log, instead of starting the old
+game as if it had worked. Your in-game saves and save states keep loading.
+
 ## 0.2.2 — 2026-12-02
 
 The game now installs and builds in a folder whose path has square brackets,
