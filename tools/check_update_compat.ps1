@@ -123,7 +123,10 @@ function Get-OldUpdater {
   foreach ($m in [regex]::Matches($body, '"((?:[^"\\]|\\.)*)"')) {
     [void]$sb.Append([regex]::Replace($m.Groups[1].Value, '\\(.)', $unescape))
   }
+  # 0.1.9+ updaters start the setup with Process.Start instead of Start-Process;
+  # stub both forms so the setup never opens (and rebuilds) during the check.
   $sb.ToString().Replace('Start-Process -FilePath $setup -WorkingDirectory $Root', "Write-Host 'setup would start'").
+    Replace('[void][System.Diagnostics.Process]::Start($psi)', "Write-Host 'setup would start'").
     Replace('Start-Sleep -Seconds 4', '').Replace("Read-Host 'Press Enter to close'", '')
 }
 
