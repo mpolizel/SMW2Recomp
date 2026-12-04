@@ -307,6 +307,47 @@ static void NotesToPlain(const char *md, char *out, size_t cap) {
   out[n] = 0;
 }
 
+/* Hard-wraps every line of in at about `width` characters (UTF-8 aware),
+ * so the message box stays narrow: Windows sizes it to its longest line.
+ * A bullet's continuation lines are indented under its text. */
+static void WrapText(const char *in, char *out, size_t cap, int width) {
+  size_t n = 0;
+  while (*in) {
+    const char *eol = strchr(in, '\n');
+    const char *end = eol ? eol : in + strlen(in);
+    const int bullet = (unsigned char)in[0] == 0xE2 && (unsigned char)in[1] == 0x80 &&
+                       (unsigned char)in[2] == 0xA2;
+    const char *p = in;
+    int first = 1;
+    while (p < end) {
+      const int indent = (!first && bullet) ? 2 : 0;
+      int cols = indent;
+      const char *q = p, *cut = NULL;
+      while (q < end && cols < width) {  /* last space before `width` columns */
+        if (*q == ' ') cut = q;
+        q++;
+        while (q < end && ((unsigned char)*q & 0xC0) == 0x80) q++;
+        cols++;
+      }
+      if (q >= end) cut = end;
+      else if (!cut || cut == p) cut = q;  /* one very long word: break it */
+      if (n + indent + (size_t)(cut - p) + 2 >= cap) goto done;
+      for (int i = 0; i < indent; i++) out[n++] = ' ';
+      memcpy(out + n, p, (size_t)(cut - p));
+      n += (size_t)(cut - p);
+      p = cut;
+      while (p < end && *p == ' ') p++;
+      if (p < end) out[n++] = '\n';
+      first = 0;
+    }
+    if (!eol || n + 2 >= cap) break;
+    out[n++] = '\n';
+    in = eol + 1;
+  }
+done:
+  out[n] = 0;
+}
+
 static char s_release_body[65536];
 
 /* "v1.2.3" / "1.2.3" -> comparable integer; 0 when it does not parse. */
@@ -420,9 +461,9 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
   }
 
   /* What changed, then Update now / Skip this version / Later. */
-  static char notes[4096], text[6144];
+  static char notes[4096], raw[6144], text[8192];
   NotesToPlain(s_release_body, notes, sizeof notes);
-  snprintf(text, sizeof text,
+  snprintf(raw, sizeof raw,
            "Super Mario World 2: Yoshi's Island Recomp %s is available (you have %s).\n\n"
            "%s%s"
            "Update now: the game closes, the update is downloaded and installed, "
@@ -435,6 +476,7 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
            "(\"Check for updates on start\").",
            tag, current_version, notes[0] ? "What's new:\n" : "",
            notes[0] ? strcat(notes, "\n\n") : "", tag);
+  WrapText(raw, text, sizeof text, 90);
   const SDL_MessageBoxButtonData buttons[] = {
     {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Update now"},
     {0, 2, "Skip this version"},
@@ -445,8 +487,8 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
     "Super Mario World 2: Yoshi's Island Recomp - update available", text, 3, buttons, NULL};
   int choice = 0;
   if (!SDL_ShowMessageBox(&box, &choice)) {
-    wchar_t wtext[6144];
-    MultiByteToWideChar(CP_UTF8, 0, text, -1, wtext, 6144);
+    static wchar_t wtext[8192];
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wtext, 8192);
     choice = MessageBoxW(NULL, wtext, L"Super Mario World 2: Yoshi's Island Recomp - update available",
                          MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES ? 1 : 0;
   }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4 — 2026-12-04
+
+The update prompt is narrower: its text is wrapped instead of being one very
+long line, which made the window as wide as the screen. This applies from the
+next update on; the prompt that offers this version still uses the old one.
+Nothing else changed in the game. Your in-game saves and save states keep
+loading.
+
 ## 0.2.3 — 2026-12-03
 
 Generate & rebuild works again. In the previous version it stopped right after
