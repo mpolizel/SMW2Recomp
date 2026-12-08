@@ -190,12 +190,28 @@ git -C snesrecomp apply ../patches/snesrecomp-x-rewind-hotkey.patch
 git -C snesrecomp apply ../patches/snesrecomp-x-rom-gate.patch
 git -C snesrecomp apply ../patches/snesrecomp-x-rom-replace.patch
 git -C snesrecomp apply ../patches/snesrecomp-z-path-brackets.patch
+git -C snesrecomp apply ../patches/snesrecomp-zz-seat-guid.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzz-menu-exit.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-toggle.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-widescreen.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-x-assist-options.patch
 git -C recomp-ui apply ../patches/recomp-ui-x-host-extras.patch
 git -C recomp-ui apply ../patches/recomp-ui-x-widescreen-lock.patch
 ```
+
+`snesrecomp-zz-seat-guid.patch` lets a menu outside the game say which
+controller is which player. `config.ini` `[Controller] GuidP1` / `GuidP2`
+(an SDL joystick GUID) gives that seat to a controller of that model, and
+while one is plugged in no other controller takes the seat. The launcher
+inside the game still names the exact device and wins over the GUID. Without
+a GUID the seats fill in plug order, as before.
+
+`snesrecomp-zzz-menu-exit.patch` lets that menu own Ctrl+L. When the menu
+starts the game it sets `SNESRECOMP_MENU=1`; then Ctrl+L (or the pad's
+Select+L3) keeps the exact moment in `saves/menu_resume.sav`, the game exits
+with code 42, and the menu passes `--resume-state` back on the next start, so
+the player continues from where they were. Started any other way, Ctrl+L
+opens the launcher inside the game, as before.
 
 `snesrecomp-raster-oam-and-hdma.patch` is the renderer fix shared with the
 other ports: per-line sprite tables, HDMA set up in vblank, and vblank writes

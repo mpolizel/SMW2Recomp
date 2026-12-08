@@ -1,0 +1,110 @@
+diff --git a/runner/src/desktop/config.h b/runner/src/desktop/config.h
+index c9bec4a6..4b7220a6 100644
+--- a/runner/src/desktop/config.h
++++ b/runner/src/desktop/config.h
+@@ -192,6 +192,11 @@ typedef struct Config {
+    * behaves as it always did; player 2 defaults to none, because a second
+    * keyboard player sharing one keyboard has to be asked for. */
+   int player_src[kSnesHostPadSeats];
++  /* [Controller] GuidP1/GuidP2: the controller model chosen for each player
++   * (SDL joystick GUID string, "" = any). A launcher running inside the game
++   * names the exact device instead; this is what a menu outside the game
++   * process can give, since joystick ids do not survive between processes. */
++  char player_guid[kSnesHostPadSeats][40];
+   int gamepad_deadzone;
+ 
+   // Which players have keyboard controls
+diff --git a/runner/src/desktop/host_main.c b/runner/src/desktop/host_main.c
+index 8540ef77..1b700090 100644
+--- a/runner/src/desktop/host_main.c
++++ b/runner/src/desktop/host_main.c
+@@ -5140,6 +5140,42 @@ static uint32 GetActiveControllers(void) {
+   return ctrl << 30;
+ }
+ 
++/* SDL's GUID string for an open joystick, as config.ini [Controller] GuidPn
++ * spells it. */
++static void JoystickGuidString(SDL_Joystick *joy, char *out, int cap) {
++  out[0] = 0;
++  if (!joy) return;
++#if SNESRECOMP_SDL3
++  SDL_GUIDToString(SDL_GetJoystickGUID(joy), out, cap);
++#else
++  SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joy), out, cap);
++#endif
++}
++
++/* Seat `j` was given to a controller model (GuidPn) other than `guid`, and a
++ * controller of that model is connected: keep the seat for it. */
++static bool SeatHeldForOtherModel(int j, const char *guid) {
++  const char *want = g_config.player_guid[j];
++  if (g_seat_instance[j] || !want[0] || !SDL_strcasecmp(want, guid)) return false;
++  char g[40];
++  bool connected = false;
++#if SNESRECOMP_SDL3
++  int n = 0;
++  SDL_JoystickID *ids = SDL_GetGamepads(&n);
++  for (int i = 0; ids && i < n && !connected; ++i) {
++    SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), g, sizeof(g));
++    connected = !SDL_strcasecmp(g, want);
++  }
++  SDL_free(ids);
++#else
++  for (int i = 0; i < SDL_NumJoysticks() && !connected; ++i) {
++    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), g, sizeof(g));
++    connected = !SDL_strcasecmp(g, want);
++  }
++#endif
++  return connected;
++}
++
+ /* Seat `j` is reserved by the launcher for a different pad that is connected. */
+ static bool SeatHeldForOtherPad(int j, uint32 joystick_id) {
+   uint32 want = g_seat_instance[j];
+@@ -5189,14 +5225,24 @@ static void OpenOneGamepad(int i) {
+       found_idx = j;
+       break;
+     }
++  /* Then the seat config.ini gave this controller's model (GuidPn), for a
++   * menu that runs outside the game and cannot name the device. */
++  char guid[40];
++  JoystickGuidString(SDL_GameControllerGetJoystick(controller), guid, (int)sizeof(guid));
++  for (int j = 0; found_idx < 0 && guid[0] && j < seats; ++j)
++    if (g_config.enable_gamepad[j] && !g_seat_instance[j] && g_gamepad[j].joystick_id == -1 &&
++        !SDL_strcasecmp(g_config.player_guid[j], guid)) {
++      found_idx = j;
++      break;
++    }
+   /* Otherwise SDL's player index, then the first free seat. Never a seat
+    * another pad already drives (the preferred index used to take it over,
+    * leaving that pad without a seat), nor one held for another connected
+-   * device the launcher picked. */
++   * device the launcher picked, or for another connected model. */
+   for (int k = 0; found_idx < 0 && k < 1 + kSnesHostPadSeats; k++) {
+     uint8 j = scan_order[k];
+     if (j < seats && g_config.enable_gamepad[j] && g_gamepad[j].joystick_id == -1 &&
+-        !SeatHeldForOtherPad(j, joystick_id)) {
++        !SeatHeldForOtherPad(j, joystick_id) && !SeatHeldForOtherModel(j, guid)) {
+       found_idx = j;
+       break;
+     }
+diff --git a/runner/src/desktop/mmx_config.c b/runner/src/desktop/mmx_config.c
+index 3ae11206..f534e185 100644
+--- a/runner/src/desktop/mmx_config.c
++++ b/runner/src/desktop/mmx_config.c
+@@ -485,9 +485,13 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
+     } else if (StringStartsWithNoCase(key, "SourceP") && key[7] >= '1' &&
+                key[7] < '1' + kSnesHostPadSeats && !key[8]) {
+       return ParsePlayerSource(key[7] - '1', value);
++    } else if (StringStartsWithNoCase(key, "GuidP") && key[5] >= '1' &&
++               key[5] < '1' + kSnesHostPadSeats && !key[6]) {
++      snprintf(g_config.player_guid[key[5] - '1'], sizeof(g_config.player_guid[0]), "%s", value);
++      return true;
+     }
+-    /* GuidPn / DeadzonePn are the launcher's business; accepted silently so
+-     * the runner does not report the launcher's own keys as unknown. */
++    /* DeadzonePn is the launcher's business; accepted silently so the
++     * runner does not report the launcher's own keys as unknown. */
+     return true;
+   } else if (section == 8) {
+     return true;                 /* saved profile; launcher-owned */

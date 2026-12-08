@@ -1,0 +1,61 @@
+diff --git a/runner/src/desktop/host_main.c b/runner/src/desktop/host_main.c
+index 1b700090..18700aad 100644
+--- a/runner/src/desktop/host_main.c
++++ b/runner/src/desktop/host_main.c
+@@ -472,6 +472,17 @@ static struct RendererFuncs g_renderer_funcs;
+ static int g_savestate_menu_hotkey;
+ static int g_rewind_hotkey;
+ static int g_open_launcher_hotkey;   /* in_game_launcher only */
++/* A menu outside the game (it sets SNESRECOMP_MENU=1 when it starts us) owns
++ * OpenLauncher: the game keeps this exact moment in saves/menu_resume.sav and
++ * exits with kExitToMenu; the menu passes --resume-state back on the next
++ * start. Without the variable Ctrl+L opens the launcher inside, as before. */
++enum { kExitToMenu = 42 };
++static int g_menu_hotkey;
++static bool g_exit_to_menu;
++static bool ExternalMenu(void) {
++  const char *v = getenv("SNESRECOMP_MENU");
++  return v && v[0] == '1';
++}
+ static uint64_t g_state_generation;
+ static bool g_host_replaying_frame;
+ 
+@@ -4679,6 +4690,19 @@ error_reading:;
+         g_open_launcher_hotkey = 1;
+       }
+     }
++    if (ExternalMenu() && (g_menu_hotkey || g_open_launcher_hotkey || PadGesturePressed(&g_launcher_gesture)) &&
++        !snes_rewind_is_open() && !snes_savestate_menu_is_open()) {
++      g_menu_hotkey = 0;
++      char st[1024];
++      if (snesrecomp_abspath("saves/menu_resume.sav", st, sizeof(st)) && SaveResumeState(st)) {
++        g_exit_to_menu = true;
++        running = false;
++        exit_reason = "back to the menu (Ctrl+L)";
++        break;
++      }
++      host_report_breadcrumb("menu: could not keep this moment; staying in the game");
++    }
++    g_menu_hotkey = 0;
+     if (game->in_game_launcher &&
+         (g_open_launcher_hotkey || PadGesturePressed(&g_launcher_gesture)) &&
+         !snes_rewind_is_open() && !snes_savestate_menu_is_open()) {
+@@ -4931,7 +4955,7 @@ error_reading:;
+     }
+     host_report_breadcrumb("in-game launcher: restarted");
+   }
+-  return g_script_failed ? 3 : 0;
++  return g_script_failed ? 3 : g_exit_to_menu ? kExitToMenu : 0;
+ }
+ 
+ /* ── Input plumbing ───────────────────────────────────────────────────────── */
+@@ -5046,7 +5070,8 @@ static void HandleCommand(uint32 j, bool pressed) {
+     case kKeys_Rewind: g_rewind_hotkey = 1; break;
+     case kKeys_Screenshot: RequestScreenshot(); break;
+     case kKeys_OpenLauncher:
+-      if (g_game->in_game_launcher) g_open_launcher_hotkey = 1;
++      if (ExternalMenu()) g_menu_hotkey = 1;
++      else if (g_game->in_game_launcher) g_open_launcher_hotkey = 1;
+       break;
+     case kKeys_ToggleRenderer:
+       snesrecomp_desktop_set_new_renderer(!snesrecomp_desktop_new_renderer());
