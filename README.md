@@ -98,9 +98,9 @@ None of the files is included here: you bring your own, as with the ROM.
   - [Japan/PAL Button Colors](https://www.romhacking.net/hacks/7740).
 - **MSU-1 music** plays an MSU-1 pack: fan-made soundtracks in CD quality
   instead of the cartridge's music. Choose the folder holding Conn's MSU-1
-  patch for USA 1.0 (`smw2_msu_us_1.0.ips`, from his `smw2_msu1_patch.zip`)
-  and the pack's `smw2_msu1-1.pcm`, `smw2_msu1-2.pcm`, ... tracks. Packs are
-  shared on the
+  patch for USA 1.0 (`smw2_msu_us_1.0.ips`, from his `smw2_msu1_patch.zip`;
+  the current v29 and the older version both work) and the pack's
+  `smw2_msu1-1.pcm`, `smw2_msu1-2.pcm`, ... tracks. Packs are shared on the
   [Zeldix forum](https://www.zeldix.net/t1611-super-mario-world-2-yoshi-s-island).
   Sound effects still come from the console's sound chip.
 

@@ -88,6 +88,10 @@ static const KnownPatch kPatches[] = {
     { "98d027e3fbd2ae15ae2dbc777d874a93f06179c598f2767d14bddc050447816d", kColorFix, true },
     { "1625d9e62c4b29c8f8ac997154e3508a6d9e4a2acaccff6a048de8709b7fbf35", kButtons, false },
     { "22eccf1944225aefe8e48435b911127bac639c79ab37cb0d3274036220cc896e", kButtons, true },
+    /* Conn's smw2_msu_us_1.0.ips: v29 (Feb 2023, also starts the dizzy music
+     * when Yoshi eats a fuzz -- one more JSL, same loop table at $00:FD20),
+     * and the older one some copies of the zip still have. */
+    { "5cd51453ce29f90ebda3aa85bb67d093fc7329a8ce8fb1310e0acb251280e646", kHacks, false },
     { "febefc2f58f1ccea78de7820f8c910efc598c7ca5f4381ed5c40ed6e1f077746", kHacks, false },
 };
 enum { kKnown = sizeof(kPatches) / sizeof(kPatches[0]) };

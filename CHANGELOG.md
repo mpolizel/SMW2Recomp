@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.5 — 2026-12-08
+
+MSU-1 works with the current version of Conn's patch. His
+`smw2_msu1_patch.zip` was updated in February 2023 (v29: the "dizzy" music
+also starts when Yoshi eats a fuzz), and EXTRAS only recognized the older
+`smw2_msu_us_1.0.ips`, so it said the patch was missing. Both versions are
+accepted now. Your in-game saves and save states keep loading.
+
 ## 0.2.4 — 2026-12-04
 
 The update prompt is narrower: its text is wrapped instead of being one very
