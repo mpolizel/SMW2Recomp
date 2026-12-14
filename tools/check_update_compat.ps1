@@ -127,6 +127,7 @@ function Get-OldUpdater {
   # stub both forms so the setup never opens (and rebuilds) during the check.
   $sb.ToString().Replace('Start-Process -FilePath $setup -WorkingDirectory $Root', "Write-Host 'setup would start'").
     Replace('[void][System.Diagnostics.Process]::Start($psi)', "Write-Host 'setup would start'").
+    Replace("`$ErrorActionPreference = 'Stop'", "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'").
     Replace('Start-Sleep -Seconds 4', '').Replace("Read-Host 'Press Enter to close'", '')
 }
 

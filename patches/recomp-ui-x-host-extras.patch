@@ -147,7 +147,7 @@ diff --git a/src/recomp_launcher.h b/src/recomp_launcher.h
 index 3797efc..22cbc3f 100644
 --- a/src/recomp_launcher.h
 +++ b/src/recomp_launcher.h
-@@ -1764,6 +1764,31 @@ typedef struct RecompLauncherCHostOption {
+@@ -1764,6 +1764,35 @@ typedef struct RecompLauncherCHostOption {
      int                num_choices;
  } RecompLauncherCHostOption;
  
@@ -174,12 +174,16 @@ index 3797efc..22cbc3f 100644
 +    const char*      (*sub_label)(int index);
 +    int              (*sub_get)(int index);
 +    void             (*sub_set)(int index, int on);
++    /* Optional web link drawn under the status line (where to get the file);
++     * used by the SNES-style menu. Appended for ABI stability. */
++    const char*        link_label;
++    const char*        link_url;
 +} RecompLauncherHostExtra;
 +
  typedef struct RecompLauncherCGameInfo {
      const char*    name;
      const char*    region;
-@@ -2531,7 +2556,16 @@ typedef struct RecompLauncherCGameInfo {
+@@ -2531,7 +2560,16 @@ typedef struct RecompLauncherCGameInfo {
      int                host_option_count;
      int              (*host_option_get)(int index);
      void             (*host_option_set)(int index, int value);

@@ -37,6 +37,8 @@
 static const char kUpdaterScript[] =
   "param([string]$Root, [string]$Url, [int]$WaitPid, [string]$Version)\r\n"
   "$ErrorActionPreference = 'Stop'\r\n"
+  /* Expand-Archive draws a progress bar that takes longer than the extraction. */
+  "$ProgressPreference = 'SilentlyContinue'\r\n"
   "$Host.UI.RawUI.WindowTitle = \"Super Mario World 2: Yoshi's Island Recomp - updating to $Version\"\r\n"
   "try {\r\n"
   "  Write-Host \"Super Mario World 2: Yoshi's Island Recomp update to $Version\"\r\n"
@@ -63,6 +65,16 @@ static const char kUpdaterScript[] =
   "    if ($LASTEXITCODE -ge 8) { throw \"the save backup failed (robocopy exit $LASTEXITCODE)\" }\r\n"
   "    $before = & $hashes\r\n"
   "  }\r\n"
+  /* The menu's own file is replaced too: close it if it is still open, and
+   * move the file aside, which Windows allows even while it runs. */
+  "  $menuDir = Join-Path $Root 'snesmenu'\r\n"
+  "  $menu = Join-Path $menuDir 'SMW2Menu.exe'\r\n"
+  "  Get-Process SMW2Menu -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $menu } | "
+      "ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }\r\n"
+  "  if (Test-Path -LiteralPath $menu) {\r\n"
+  "    Get-ChildItem -LiteralPath $menuDir -Filter *.old | Remove-Item -Force -ErrorAction SilentlyContinue\r\n"
+  "    Rename-Item -LiteralPath $menu ('SMW2Menu.' + (Get-Date -Format 'HHmmss') + '.old') -ErrorAction SilentlyContinue\r\n"
+  "  }\r\n"
   "  Write-Host 'Installing (saves, save states and settings are kept)...'\r\n"
   "  & robocopy.exe $src.FullName $Root /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP "
       "/XF config.ini keybinds.ini rom.cfg update.ini *.srm *.sav *.thumb *.bak *.state "
@@ -86,7 +98,7 @@ static const char kUpdaterScript[] =
   "  (Get-Item -LiteralPath $setup).LastWriteTime = Get-Date\r\n"
   "  Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue\r\n"
   "  Write-Host ''\r\n"
-  "  Write-Host 'Done. The setup window opens next: press Generate & rebuild to build the new version.'\r\n"
+  "  Write-Host 'Done. The setup window opens next: press BUILD THE GAME (or Generate & rebuild) to finish.'\r\n"
   "  $psi = New-Object System.Diagnostics.ProcessStartInfo $setup\r\n"
   "  $psi.WorkingDirectory = $Root\r\n"
   "  [void][System.Diagnostics.Process]::Start($psi)\r\n"
@@ -108,8 +120,16 @@ static int ExeDir(wchar_t *out, size_t cap) {
   return 1;
 }
 
+/* update.ini sits beside the game. The setup program asks on the game's behalf
+ * before it opens the menu, so it reads the choice kept in build\, where the
+ * game and the menu save it: an OFF must hold whichever program is started. */
 static int SettingsPath(wchar_t *out, size_t cap) {
+  wchar_t sub[MAX_PATH];
   if (!ExeDir(out, cap)) return 0;
+  if (swprintf(sub, MAX_PATH, L"%ls\\build\\SuperMarioWorld2YoshisIslandSNESRecomp.exe", out) > 0 &&
+      GetFileAttributesW(sub) != INVALID_FILE_ATTRIBUTES &&
+      wcscat_s(out, cap, L"\\build") != 0)
+    return 0;
   return wcscat_s(out, cap, L"\\update.ini") == 0;
 }
 
@@ -439,6 +459,10 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
       return;
     }
   }
+  {
+    const char *done = getenv("SNESRECOMP_UPDATE_CHECKED");
+    if (done && strcmp(done, "1") == 0) return;
+  }
   if (!FindInstallRoot(root, MAX_PATH)) return;
   if (PathExists(root, L".git")) return;  /* a checkout updates through git */
   if (!FetchLatest(tag, sizeof tag, url, sizeof url)) {
@@ -472,8 +496,8 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
            "first in the save-backups folder.\n\n"
            "Skip this version: you are not asked about %s again; a newer "
            "version will still be offered.\n\n"
-           "You can turn this check off on the launcher's main screen "
-           "(\"Check for updates on start\").",
+           "You can turn this check off in the menu: OPTIONS, UPDATES, "
+           "CHECK ON START.",
            tag, current_version, notes[0] ? "What's new:\n" : "",
            notes[0] ? strcat(notes, "\n\n") : "", tag);
   WrapText(raw, text, sizeof text, 90);
@@ -508,7 +532,10 @@ void Smw2UpdateCheckOnStart(const char *current_version) {
     return;
   }
   fprintf(stderr, "[update] updater started for %s; exiting\n", tag);
-  exit(0);
+  {
+    const char *menu = getenv("SNESRECOMP_MENU");
+    exit(menu && strcmp(menu, "1") == 0 ? SMW2_EXIT_UPDATING : 0);
+  }
 }
 
 #else

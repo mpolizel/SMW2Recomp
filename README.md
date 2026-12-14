@@ -36,13 +36,30 @@ The zip is a **setup pack**: it contains the launcher, the recompiler and this
 source tree (with the framework patches already applied), but no game data.
 On first run:
 
-1. Unzip anywhere and start `SuperMarioWorld2YoshisIslandSNESRecomp.exe`.
-2. Let it download the portable build tools (one time per machine), or point
-   it at a `cmake-clang-v1` zip you already have.
-3. Pick your own `Super Mario World 2 - Yoshi's Island (USA).sfc` (CRC32 `d138f224`;
-   the file name does not matter, the contents are checked).
-4. Press **Generate & rebuild**. The playable game is built into `build/` and
-   started; run it from there afterwards.
+1. Unzip anywhere and start `SuperMarioWorld2YoshisIslandSNESRecomp.exe`: the
+   menu opens.
+2. **CHOOSE ROM FILE**: pick your own `Super Mario World 2 - Yoshi's Island (USA).sfc`
+   (CRC32 `d138f224`; the file name does not matter, the contents are checked).
+3. **BUILD THE GAME**. It downloads the portable build tools (one time per
+   machine) and builds the game into `build/`, which takes a few minutes.
+4. **START GAME**. Start the same program to play again.
+
+### The menu
+
+START GAME plays; OPTIONS has the controls (with a controller plugged in,
+START GAME asks who plays), video, sound, hotkeys, system, saves, assist,
+extras and updates. Keyboard, controller and mouse all work. During play
+**Ctrl+L** (or **Select+L3**) pauses the game and goes back to the menu, and
+START GAME continues from the same moment. With SYSTEM > START GAME DIRECTLY
+on, the menu is skipped; hold **Shift** while starting the game to see it.
+
+The launcher described in the rest of this page is still there: SYSTEM >
+**CLASSIC LAUNCHER**, or start the program with `--launcher`. It has the mods
+page and **Generate & rebuild**; if the first build stops, START on that
+screen opens its setup, which can take the build tools from a `cmake-clang-v1`
+zip you already have. Both keep their settings in the same files. The menu's
+source is in `menu/`; it is built with the setup program and shipped in
+`snesmenu\`. Delete that folder and the classic launcher opens instead.
 
 [RecompLauncher](https://recomplauncher.com) can install it too: the release
 carries a `recomplauncher.json`, so the launcher asks for your ROM, builds the
@@ -60,8 +77,8 @@ Your choice is saved in `config.ini` and kept. The upscalers include
 **xBRZ**, **Super-xBR**, **HQ2x**, **HQ3x**, **HQ4x**, **OmniScale**,
 **ScaleFX** and the neural **NNEDI3** presets.
 
-During play, **Ctrl+L** (or **Select+L3** on a controller) reopens the
-launcher: shader, window scale, volume and controls apply when you press
+When the game was started from the classic launcher, **Ctrl+L** (or
+**Select+L3** on a controller) reopens it: shader, window scale, volume and controls apply when you press
 **Resume**, without restarting the game. **I** cycles the audio interpolation
 between **Gaussian** (the console's own, the default), **Cubic** (crisper
 highs) and **Sinc**; it only changes what you hear, never the game, and the
@@ -128,11 +145,11 @@ number of lives, or a stage finished through Stage select.
 The game's own save (the three save files on the cartridge's battery) is kept
 in `build\saves\save.srm`.
 
-With **Check for updates on start** ticked (the default; on the launcher's main
+With OPTIONS > UPDATES > **CHECK ON START** on (the default; on the classic launcher's main
 screen, next to **Skip launcher on boot**), the game asks GitHub for the latest
 release when it starts and offers to install a newer one. Accepting closes the
 game, downloads the new setup pack, copies it over the install folder and
-reopens the setup window: press **Generate & rebuild**. Nothing is deleted;
+opens the menu again: press **BUILD THE GAME**. Nothing is deleted;
 `build\` (the rebuilt game, `saves\`, save states, `config.ini`,
 `keybinds.ini`) and `rom.cfg` are kept. Untick the box to turn the check off
 (saved in `update.ini`).
@@ -192,6 +209,8 @@ git -C snesrecomp apply ../patches/snesrecomp-x-rom-replace.patch
 git -C snesrecomp apply ../patches/snesrecomp-z-path-brackets.patch
 git -C snesrecomp apply ../patches/snesrecomp-zz-seat-guid.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzz-menu-exit.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzzz-pad-labels.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzzz-performance-log.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-toggle.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-widescreen.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-x-assist-options.patch
@@ -212,6 +231,20 @@ Select+L3) keeps the exact moment in `saves/menu_resume.sav`, the game exits
 with code 42, and the menu passes `--resume-state` back on the next start, so
 the player continues from where they were. Started any other way, Ctrl+L
 opens the launcher inside the game, as before.
+
+`snesrecomp-zzzz-pad-labels.patch` names the buttons of the save-state
+browser and of rewind as the player's controller names them. They showed the
+SNES names while the default mapping follows position, so "A LOAD" was the B
+button of an Xbox pad and pressing its A closed the menu. The hints now follow
+the controller (Xbox, PlayStation shapes, Nintendo) and any remapping; without
+a controller they keep the SNES names. What each button does is unchanged.
+
+`snesrecomp-zzzz-performance-log.patch` makes a "the game is slow" report
+answerable. The session log names the graphics card and the settings a frame's
+cost depends on (filter, Run-Ahead, vsync, HD Mode 7, display rate), again when
+one changes, and once a minute gives the fps, the milliseconds per frame spent
+on the game, the picture and the graphics driver, and whether the machine runs
+on battery.
 
 `snesrecomp-raster-oam-and-hdma.patch` is the renderer fix shared with the
 other ports: per-line sprite tables, HDMA set up in vblank, and vblank writes

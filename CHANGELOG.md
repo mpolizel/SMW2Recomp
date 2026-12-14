@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.6 — 2026-12-14
+
+The Select+R menu (save states) and the rewind screen name the buttons of your
+own controller. They showed the Super Nintendo's names, so on an Xbox
+controller "A LOAD" was really B, and pressing A closed the menu. Now they show
+what is printed on an Xbox, PlayStation or Nintendo controller, also after you
+change the mapping. What each button does has not changed.
+
+A new menu, drawn like a Super Nintendo cartridge's own, opens when you start
+the game. It replaces the setup window and the launcher: the first start asks
+for your ROM and builds the game with its progress on screen, and from then on
+START GAME plays and OPTIONS has controls, video, sound, hotkeys, system,
+saves, assist, extras and updates. It works with a keyboard, a controller or
+the mouse, and with a controller plugged in it asks who plays. Ctrl+L (or
+Select+L3) pauses the game and goes back to the menu; START GAME continues from
+the same moment. The classic launcher is still there: OPTIONS, SYSTEM, CLASSIC
+LAUNCHER. Starting the game from RecompLauncher is unchanged.
+
+Reports of the game running slow can now be answered: the log says which
+graphics card, filter, Run-Ahead, VSync and display are in use, and once a
+minute how long each part of a frame takes.
+
+Updates install faster from this version on. The program has an icon.
+Your settings, saves and save states are kept.
+
 ## 0.2.5 — 2026-12-08
 
 MSU-1 works with the current version of Conn's patch. His

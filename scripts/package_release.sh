@@ -55,6 +55,9 @@ ROM_FILE="$(python3 "$IDENTITY_TOOL" rom_identity.txt --get rom_file)"
 ROM_SHA256="$(python3 "$IDENTITY_TOOL" rom_identity.txt --get expected_sha256)"
 ROM_CRC32="$(python3 "$IDENTITY_TOOL" rom_identity.txt --get expected_crc32)"
 
+# Windows packs carry the SNES-style menu (CMakeLists.txt, SMW2Menu).
+case "$PLATFORM" in windows-*) EXTRA+=(--runtime-dir snesmenu) ;; esac
+
 # mods/ is the catalog the build stages beside the executable, and the package
 # a netplay host transfers to a guest. Add --runtime-dir <name> for any other
 # directory the game loads exe-relative (translations, ...).

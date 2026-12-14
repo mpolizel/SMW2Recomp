@@ -120,14 +120,16 @@ static void Smw2ConfigureLauncher(RecompLauncherCGameInfo *info)
 }
 #endif
 
-#if defined(_WIN32) && !defined(SMW2_CONSOLE)
+#ifdef _WIN32
 #include <io.h>
 #include <stdio.h>
 #undef HIBYTE  /* the framework's types.h has its own; this file does not use it */
 #undef LOBYTE
 #include <windows.h>
 #include <wchar.h>
+#endif
 
+#if defined(_WIN32) && !defined(SMW2_CONSOLE)
 /* The Windows build is a window app (no console, see CMakeLists.txt). Keep the
  * host's stdout/stderr diagnostics in <exe>.log beside the executable unless
  * the caller already redirected them. */
@@ -162,6 +164,49 @@ static void Smw2RedirectLogsToFile(void)
     setvbuf(stderr, NULL, _IONBF, 0);
     if (!have_out && _dup2(_fileno(stderr), 1) == 0)
         setvbuf(stdout, NULL, _IONBF, 0);
+}
+#endif
+
+#ifdef _WIN32
+/* The SNES-style menu (menu/, shipped as snesmenu\SMW2Menu.exe in the install's
+ * root) is what opens when the player starts the game by hand: this program
+ * looks for an update, starts the menu and ends; the menu starts the game back
+ * with --no-launcher. Any other start -- a ROM or an option on the command
+ * line, RecompLauncher, the menu itself -- runs as always, and so does
+ * everything when the menu is not there. Returns nonzero when it took over. */
+static int Smw2OpenMenu(int argc, char **argv)
+{
+    const char *rl = getenv("RECOMPLAUNCHER"), *menu = getenv("SNESRECOMP_MENU");
+    const char *handoff = getenv("SNESRECOMP_SETUP_HANDOFF");
+    if ((rl && strcmp(rl, "1") == 0) || (menu && strcmp(menu, "1") == 0)) return 0;
+    /* The setup program starts the built game with --launcher; from anyone
+     * else that asks for the classic launcher. */
+    if (argc > 1 && !(argc == 2 && strcmp(argv[1], "--launcher") == 0 && handoff && strcmp(handoff, "1") == 0))
+        return 0;
+    wchar_t dir[MAX_PATH], exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, dir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 0;
+    for (int up = 0;; ++up) {           /* the setup program's folder, or the one above build\ */
+        wchar_t *slash = wcsrchr(dir, L'\\');
+        if (!slash || up == 2) return 0;
+        *slash = 0;
+        if (swprintf(exe, MAX_PATH, L"%ls\\snesmenu\\SMW2Menu.exe", dir) < 0) return 0;
+        if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) break;
+    }
+    Smw2UpdateCheckOnStart(SNES_GAME_VERSION);   /* does not return when an update starts */
+    SetEnvironmentVariableW(L"SNESRECOMP_UPDATE_CHECKED", L"1");
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    wchar_t cmd[MAX_PATH + 4];
+    swprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) {
+        fprintf(stderr, "[menu] could not start the menu (error %lu); opening the launcher\n", GetLastError());
+        return 0;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
 }
 #endif
 
@@ -547,6 +592,9 @@ int main(int argc, char **argv)
 {
 #if defined(_WIN32) && !defined(SMW2_CONSOLE)
     Smw2RedirectLogsToFile();
+#endif
+#ifdef _WIN32
+    if (Smw2OpenMenu(argc, argv)) return 0;
 #endif
     return snesrecomp_desktop_main(&kGameHost, argc, argv);
 }

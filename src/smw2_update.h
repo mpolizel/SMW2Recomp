@@ -13,8 +13,13 @@
 #ifndef SMW2_UPDATE_H
 #define SMW2_UPDATE_H
 
+/* The exit code when the player accepted an update from a game the SNES-style
+ * menu started: the menu closes too, so the updater can replace it. */
+enum { SMW2_EXIT_UPDATING = 43 };
+
 /* Checks, prompts and, if the player accepts, exits the process after
- * starting the updater. Returns normally otherwise. */
+ * starting the updater. Returns normally otherwise. Does nothing when
+ * SNESRECOMP_UPDATE_CHECKED=1: the program that opened the menu asked. */
 void Smw2UpdateCheckOnStart(const char *current_version);
 
 /* The launcher checkbox. Persisted immediately. */
