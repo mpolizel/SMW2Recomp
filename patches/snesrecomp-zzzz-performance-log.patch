@@ -1,0 +1,187 @@
+diff --git a/runner/src/desktop/host_main.c b/runner/src/desktop/host_main.c
+index 18700aa..09e7f81 100644
+--- a/runner/src/desktop/host_main.c
++++ b/runner/src/desktop/host_main.c
+@@ -390,12 +390,16 @@ static void RecordFrameTiming(unsigned frame) {
+     g_frame_timing_previous[i] = g_timings[i].total;
+   }
+ }
++/* Always-on totals of the same stages, for the once-a-minute performance line
++ * (NotePerformance). A handful of clock reads per frame. */
++static double g_perf_stage[kProfileCount];
+ static double ProfileStart(void) {
+-  return g_profile ? MonotonicSeconds() : 0;
++  return MonotonicSeconds();
+ }
+ static void ProfileEnd(unsigned stage, double start) {
+-  if (!g_profile) return;
+   double elapsed = MonotonicSeconds() - start;
++  g_perf_stage[stage] += elapsed;
++  if (!g_profile) return;
+   g_timings[stage].total += elapsed;
+   if (elapsed > g_timings[stage].maximum) {
+     g_timings[stage].maximum = elapsed;
+@@ -438,6 +442,100 @@ static double WantedPresentationHz(double refresh) {
+ }
+ static bool PresentationDecoupled(void) { return WantedPresentationHz(0) > 0; }
+ 
++/* A "the game is slow" report is only as good as its log. The session log
++ * used to say how many frames ran and nothing about why: not the filter, the
++ * run-ahead depth, the vsync mode or the display, and not whether the time
++ * went to the game, the picture or the wait on the graphics driver. These two
++ * write that down. They only read host state; the guest is never touched. */
++
++/* The settings a frame's cost depends on, at the start and again whenever one
++ * of them changes. The shader is named by its file alone, never its path. */
++static void NotePerformanceSettings(void) {
++  static char last[176];
++  char now[sizeof(last)], hd[16] = "off";
++  const char *shader = g_config.shader && g_config.shader[0] ? g_config.shader : "none";
++  for (const char *c = shader; *c; ++c)
++    if (*c == '/' || *c == '\\') shader = c + 1;
++  int width = 0, height = 0;
++  snesrecomp_sdl_get_drawable_size(g_window, &width, &height);
++  if (g_config.mode7.enabled) snprintf(hd, sizeof(hd), "%ux", g_config.mode7.scale);
++  snprintf(now, sizeof(now),
++           "video settings: shader=%.48s run_ahead=%d vsync=%s hd_mode7=%s blend=%d "
++           "fullscreen=%d picture=%dx%d display=%.2fHz",
++           shader, snes_runahead_frames(),
++           g_config.vsync == kSnesVSync_Off ? "off" :
++           g_config.vsync == kSnesVSync_Adaptive ? "adaptive" : "on",
++           hd, g_config.frame_blend, g_config.fullscreen, width, height,
++           (double)DisplayRefresh());
++  if (!strcmp(now, last)) return;
++  memcpy(last, now, sizeof(last));
++  host_report_breadcrumb("%s", now);
++}
++
++static const char *PowerSource(void) {
++#ifdef _WIN32
++  SYSTEM_POWER_STATUS status;
++  if (GetSystemPowerStatus(&status) && status.SystemStatusFlag == 1) return "battery saver";
++#endif
++  switch (SDL_GetPowerInfo(NULL, NULL)) {
++    case SDL_POWERSTATE_ON_BATTERY: return "battery";
++    case SDL_POWERSTATE_NO_BATTERY:
++    case SDL_POWERSTATE_CHARGING:
++    case SDL_POWERSTATE_CHARGED:    return "mains";
++    default:                        return "unknown";
++  }
++}
++
++/* Once per simulated frame, after it was presented. Every 3600 frames (about
++ * a minute), and once more at exit for the remainder, says how the frames
++ * since the last line went. Times are wall milliseconds per frame:
++ *   game    the guest, run-ahead included
++ *   picture rasterising and composing the field
++ *   screen  handing it to the graphics driver: the filter, HD Mode 7, vsync
++ *   idle    waiting for the next frame to be due -- near zero = no headroom
++ * A gap over a quarter second (a menu, pause, a dragged window) is left out of
++ * fps and counted as paused. */
++static void NotePerformance(unsigned frame, bool closing) {
++  static double start, previous, paused, worst, base[kProfileCount];
++  static unsigned first, late;
++  const double now = MonotonicSeconds();
++  if (!previous) {
++    start = previous = now;
++    first = frame;
++    memcpy(base, g_perf_stage, sizeof(base));
++    return;
++  }
++  const double gap = now - previous;
++  previous = now;
++  if (gap > 0.25) paused += gap;
++  else if (!closing) {
++    if (gap > worst) worst = gap;
++    if (gap > 1.5 / g_simulation_hz) ++late;
++  }
++  if (frame % 300 == 0 || closing) NotePerformanceSettings();
++  if (!closing && frame % 3600) return;
++  const unsigned frames = frame - first;
++  const double seconds = now - start - paused;
++  if (frames && seconds > 0) {
++    double ms[kProfileCount];
++    for (unsigned i = 0; i < kProfileCount; ++i)
++      ms[i] = (g_perf_stage[i] - base[i]) * 1000 / frames;
++    host_report_breadcrumb(
++        "%s: frame=%u fps=%.1f late=%u worst=%.0fms paused=%.0fs "
++        "ms/frame: game=%.1f picture=%.1f screen=%.1f idle=%.1f power=%s",
++        closing ? "last stretch" : "heartbeat", frame, frames / seconds, late,
++        worst * 1000, paused,
++        ms[kProfileGuest] + ms[kProfileGameHook],
++        ms[kProfileRaster] + ms[kProfileCompose],
++        ms[kProfileAcquire] + ms[kProfilePresent], ms[kProfileWait], PowerSource());
++  }
++  start = now;
++  paused = worst = 0;
++  late = 0;
++  first = frame;
++  memcpy(base, g_perf_stage, sizeof(base));
++}
++
+ /* The swap interval this host wants: 0 immediate, 1 wait for the panel, -1
+  * late-swap-tearing ("adaptive" in the launcher -- sync above the refresh,
+  * immediate below, so a dropped frame tears instead of halving the rate).
+@@ -4328,6 +4426,7 @@ error_reading:;
+   g_state_generation = RtlStateGeneration();
+ 
+   snes_savestate_menu_set_compose(ComposeStateThumbnail);
++  NotePerformanceSettings();
+   host_report_breadcrumb("entering main loop");
+ 
+   while (running) {
+@@ -4539,6 +4638,7 @@ error_reading:;
+       if (snes_savestate_menu_is_open()) PresentFrozenWithOverlay();
+       else DrawPpuFrameWithPerf();
+       ++presentations;
++      if (admitted) NotePerformance(frameCtr, false);
+       continue;
+     }
+ #endif /* SNES_HAS_LOBBY_CLIENT */
+@@ -4799,8 +4899,6 @@ error_reading:;
+ 
+     if (frameCtr == 1)
+       host_report_breadcrumb("first frame simulated");
+-    else if (frameCtr % 3600 == 0)   /* ~once a minute at 60 fps */
+-      host_report_breadcrumb("heartbeat: frame=%u", frameCtr);
+     g_snes->disableRender = g_turbo && (frameCtr & 0xf) != 0;
+     snes_osd_set_turbo(g_turbo);
+ 
+@@ -4837,6 +4935,7 @@ error_reading:;
+       ++presentations;
+       snes_host_clock_presentation_done(&video_clock, presented_at);
+     }
++    NotePerformance(frameCtr, false);
+     if (run_frames && frameCtr >= run_frames) {
+       running = false;
+       exit_reason = "RUN_FRAMES reached";
+@@ -4863,6 +4962,7 @@ error_reading:;
+     free(g_frame_timings);
+     g_frame_timings = NULL;
+   }
++  NotePerformance(frameCtr, true);
+   host_report_breadcrumb("exit: %s after %u frames", exit_reason, frameCtr);
+   host_report_breadcrumb("video totals: simulations=%u presentations=%llu seconds=%.3f",
+                          frameCtr, (unsigned long long)presentations,
+diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
+index ab402cf..137ecbd 100644
+--- a/runner/src/desktop/opengl.c
++++ b/runner/src/desktop/opengl.c
+@@ -27,6 +27,7 @@
+ 
+ #include "gl_core_3_1.h"
+ #include "sdl_compat.h"
++#include "host_report.h"
+ 
+ #include <stdio.h>
+ #include <stdbool.h>
+@@ -168,6 +169,9 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
+     return false;
+   }
+ 
++  /* Which graphics card draws: a laptop has two. */
++  host_report_breadcrumb("graphics: %s", (const char *)glGetString(GL_RENDERER));
++
+   if (kDebugFlag) {
+     glEnable(GL_DEBUG_OUTPUT);
+     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
