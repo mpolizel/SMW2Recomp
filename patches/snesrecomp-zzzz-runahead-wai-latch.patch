@@ -1,0 +1,51 @@
+diff --git a/runner/src/common_rtl.c b/runner/src/common_rtl.c
+index 3273537..83253f6 100644
+--- a/runner/src/common_rtl.c
++++ b/runner/src/common_rtl.c
+@@ -4,6 +4,7 @@
+ #include <unistd.h>
+ #endif
+ #include "common_rtl.h"
++#include "beam_frame_driver.h"
+ #include "save_state_slots.h"
+ #include "apu_frame_clock.h"
+ #include "audio_capture_cursor.h"
+@@ -1297,7 +1298,11 @@ typedef struct RtlRollbackResidue {
+   uint64_t main_cpu_cycles_estimate;
+   int      frame_counter;
+   uint8    apu_frame_time_valid;
+-  uint8    pad[3];
++  /* The frame driver's WAI latch: 0 = written by a build that did not store
++   * it, 1 = running, 3 = halted. Takes a byte that was always zero, so the
++   * size and every existing state stay as they are. */
++  uint8    driver_wai;
++  uint8    pad[2];
+   /* v2: the interpreter bridge's cross-frame execution state. See
+    * interp_bridge.h — without it a replayed frame burns a different number of
+    * master cycles than the frame it replaces. */
+@@ -1461,6 +1466,9 @@ static void rtl_rb_residue_capture(RtlRollbackResidue *r) {
+   r->hdma_pending_init = dma_hdma_pending_init_get(g_snes->dma);
+   ppu_rb_residue_get(g_snes->ppu, &r->ppu_rb);
+   r->apu_frame_clock = g_apu_frame_clock;
++  { uint32_t pc; bool halted;
++    snes_beam_frame_driver_get_position(&pc, &halted);
++    r->driver_wai = halted ? 3u : 1u; }
+ }
+ 
+ static void rtl_rb_residue_apply(const RtlRollbackResidue *r) {
+@@ -1480,6 +1488,15 @@ static void rtl_rb_residue_apply(const RtlRollbackResidue *r) {
+   dma_hdma_pending_init_set(g_snes->dma, r->hdma_pending_init);
+   ppu_rb_residue_set(g_snes->ppu, &r->ppu_rb);
+   g_apu_frame_clock = r->apu_frame_clock;
++  /* Left at the discarded timeline's value, a CPU that had reached WAI there
++   * stayed halted in the middle of the code it was rewound to. With NMI off,
++   * as while a game boots or loads, nothing ever woke it: run-ahead stopped
++   * Battletoads, Desert Strike and the Donkey Kong Country games on a black
++   * screen. A state without the latch resumes running, which can end one wait
++   * early but cannot hang. */
++  { uint32_t pc; bool halted;
++    snes_beam_frame_driver_get_position(&pc, &halted);
++    snes_beam_frame_driver_set_position(pc, r->driver_wai == 3u); }
+ }
+ 
+ static RtlRollbackResidue s_loaded_execution;

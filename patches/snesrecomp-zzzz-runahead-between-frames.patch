@@ -1,0 +1,15 @@
+diff --git a/runner/src/snes_runahead.c b/runner/src/snes_runahead.c
+index 131086b..f89272c 100644
+--- a/runner/src/snes_runahead.c
++++ b/runner/src/snes_runahead.c
+@@ -173,6 +173,10 @@ int snes_runahead_run_frame(uint32_t inputs)
+          * player sees. The others exist solely to carry the guest forward. */
+         g_snes->disableRender = (i < s_frames);
+         RtlRunFrame(inputs);
++        /* A frame in between still needs its raster pass: HDMA runs there, and
++         * without it the frame after drew with stale registers (Yoshi's Island
++         * colours, one wrong Flashback picture, at two frames or more). */
++        if (i < s_frames) s_capture(s_capture_ctx, 0);
+     }
+     /* HERE, before the rewind: the speculated frame is the picture. A host
+      * that draws after the guest step would otherwise draw the rewound one.

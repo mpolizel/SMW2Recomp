@@ -1,0 +1,168 @@
+diff --git a/runner/src/common_rtl.c b/runner/src/common_rtl.c
+index 3273537..072a2ce 100644
+--- a/runner/src/common_rtl.c
++++ b/runner/src/common_rtl.c
+@@ -1367,7 +1367,7 @@ size_t RtlRollbackSnapshotBound(void) {
+   if (g_rtl_game_info && g_rtl_game_info->exec_state_bound)
+     exec = g_rtl_game_info->exec_state_bound();
+   size_t extra=s_state_extra_bound?s_state_extra_bound():0;
+-  size_t base=(1u << 20)+sizeof(uint32)+sizeof(RtlRollbackResidue);
++  size_t base=(1u << 20)+PPU_RASTER_ROLLBACK_BOUND+2*sizeof(uint32)+sizeof(RtlRollbackResidue);
+   if(exec>SIZE_MAX-base||extra>SIZE_MAX-base-exec)return SIZE_MAX;
+   return base+exec+extra;
+ }
+@@ -1706,7 +1706,8 @@ void RtlApplyExecutionState(void) {
+   s_loaded_execution_valid = false;
+ }
+ 
+-/* Layout: [guest blob][game execution state][its length, u32][residue].
++/* Layout: [guest blob][game execution state][its length, u32][raster journal]
++ * [its length, u32][residue].
+  * The residue stays last so the load can find it without a directory, and the
+  * execution chunk carries its own length just before it for the same reason.
+  * A game with no exec_state_save writes a zero length, which is what every
+@@ -1738,6 +1739,17 @@ size_t RtlRollbackSaveToMemory(void *data, size_t capacity) {
+   }
+   memcpy((uint8 *)data + used, &exec_len, sizeof(exec_len));
+   used += sizeof(exec_len);
++  {
++    uint32 raster_len;
++    if (capacity < used + PPU_RASTER_ROLLBACK_BOUND + sizeof(raster_len) + sizeof(residue))
++      return 0;
++    raster_len = (uint32)ppu_rasterRollbackSave((uint8 *)data + used, PPU_RASTER_ROLLBACK_BOUND);
++    if (!raster_len)
++      return 0;
++    used += raster_len;
++    memcpy((uint8 *)data + used, &raster_len, sizeof(raster_len));
++    used += sizeof(raster_len);
++  }
+ 
+   RtlApuLock();
+   rtl_rb_residue_capture(&residue);
+@@ -1790,16 +1802,23 @@ bool RtlSaveSnapshotRingBlanked(const char *filename) {
+ bool RtlRollbackLoadFromMemory(const void *data, size_t size) {
+   RtlRollbackResidue residue;
+   size_t guest;
+-  uint32 exec_len = 0;
++  uint32 exec_len = 0, raster_len = 0;
++  const uint8 *raster;
+   bool ok;
+ 
+-  if (!data || !g_snes || size <= sizeof(residue) + sizeof(exec_len))
++  if (!data || !g_snes || size <= sizeof(residue) + sizeof(exec_len) + sizeof(raster_len))
+     return false;
+   guest = size - sizeof(residue);
+   memcpy(&residue, (const uint8 *)data + guest, sizeof(residue));
+   if (residue.magic != RTL_RB_RESIDUE_MAGIC ||
+       residue.version != RTL_RB_RESIDUE_VERSION)
+     return false;
++  guest -= sizeof(raster_len);
++  memcpy(&raster_len, (const uint8 *)data + guest, sizeof(raster_len));
++  if (guest <= sizeof(exec_len) || raster_len > guest - sizeof(exec_len))
++    return false;
++  guest -= raster_len;
++  raster = (const uint8 *)data + guest;
+   guest -= sizeof(exec_len);
+   memcpy(&exec_len, (const uint8 *)data + guest, sizeof(exec_len));
+   if (exec_len > guest)
+@@ -1824,6 +1843,8 @@ bool RtlRollbackLoadFromMemory(const void *data, size_t size) {
+     ok = RtlLoadSnapshotFromMemory(data, guest);
+     s_rollback_load=previous_rollback_load;
+     s_state_generation = generation; }
++  if (ok)
++    ok = ppu_rasterRollbackLoad(raster, raster_len);
+ 
+   /* The game's execution position goes back BEFORE the residue is applied and
+    * after the guest blob: it is the thing that has to agree with the RAM the
+diff --git a/runner/src/snes/ppu.c b/runner/src/snes/ppu.c
+index f8486cc..1c0bc69 100644
+--- a/runner/src/snes/ppu.c
++++ b/runner/src/snes/ppu.c
+@@ -3753,6 +3753,70 @@ void ppu_rasterReset(void) {
+   s_raster_hdmaen_pending = 0;
+ }
+ 
++/* The journal is part of the machine across a rollback. A render puts its
++ * field's baseline registers back into the live PPU, so a replay that started
++ * from the journal of a LATER tick drew with, and then kept, that tick's
++ * registers: a fade came back one brightness step behind on the peer that had
++ * rewound further, the PPU digests differed and the episode was aborted. */
++static size_t raster_field_io(PpuRasterField *f, uint8_t *p, size_t room, bool save) {
++  const size_t head = offsetof(PpuRasterField, e);
++  size_t n = 0;
++#define RJ_IO(field_ptr, bytes) do { \
++    if (room - n < (size_t)(bytes)) return 0; \
++    if (save) memcpy(p + n, (field_ptr), (bytes)); \
++    else memcpy((field_ptr), p + n, (bytes)); \
++    n += (size_t)(bytes); } while (0)
++  RJ_IO(f, head);
++  if (f->count < 0 || f->count > PPU_RASTER_MAX) return 0;
++  RJ_IO(f->e, (size_t)f->count * sizeof(f->e[0]));
++  RJ_IO(f->oamBase, sizeof(f->oamBase));
++  RJ_IO(f->highOamBase, sizeof(f->highOamBase));
++  RJ_IO(&f->oamCount, sizeof(f->oamCount));
++  RJ_IO(&f->oamOpen, sizeof(f->oamOpen));
++  RJ_IO(&f->oamDropped, sizeof(f->oamDropped));
++  if (f->oamCount < 0 || f->oamCount > PPU_RASTER_OAM_MAX) return 0;
++  for (int i = 0; i < f->oamCount; ++i) {
++    /* A table still being filled has no content yet, only its key. */
++    const bool open = f->oamOpen && i == f->oamCount - 1;
++    RJ_IO(&f->oamSnap[i].key, sizeof(f->oamSnap[i].key));
++    if (open) continue;
++    RJ_IO(f->oamSnap[i].oam, sizeof(f->oamSnap[i].oam));
++    RJ_IO(f->oamSnap[i].highOam, sizeof(f->oamSnap[i].highOam));
++  }
++#undef RJ_IO
++  return n;
++}
++
++size_t ppu_rasterRollbackSave(void *data, size_t capacity) {
++  uint8_t *p = (uint8_t *)data;
++  size_t n = 2, part;
++  if (!p || capacity < n) return 0;
++  p[0] = (uint8_t)s_raster_armed;
++  p[1] = (uint8_t)s_raster_have_completed;
++  if (!s_raster_armed) return n;
++  if (!(part = raster_field_io(&s_field[s_raster_cur], p + n, capacity - n, true))) return 0;
++  n += part;
++  if (s_raster_have_completed) {
++    if (!(part = raster_field_io(&s_field[s_raster_cur ^ 1], p + n, capacity - n, true))) return 0;
++    n += part;
++  }
++  return n;
++}
++
++bool ppu_rasterRollbackLoad(const void *data, size_t size) {
++  uint8_t *p = (uint8_t *)data;
++  size_t n = 2, part;
++  if (!p || size < n) return false;
++  ppu_rasterReset();
++  if (!p[0]) return true;
++  if (!(part = raster_field_io(&s_field[s_raster_cur], p + n, size - n, false))) return false;
++  n += part;
++  if (p[1] && !raster_field_io(&s_field[s_raster_cur ^ 1], p + n, size - n, false)) return false;
++  s_raster_armed = 1;
++  s_raster_have_completed = p[1];
++  return true;
++}
++
+ void ppu_rasterRecord(uint16_t reg, uint16_t line, uint8_t val) {
+   if(s_guest_scope)return;
+   PpuRasterField *f;
+diff --git a/runner/src/snes/ppu.h b/runner/src/snes/ppu.h
+index 335ebb4..41a2789 100644
+--- a/runner/src/snes/ppu.h
++++ b/runner/src/snes/ppu.h
+@@ -634,6 +634,12 @@ void ppu_rasterApplyLine(Ppu *ppu, int line);
+ void ppu_rasterFieldBoundary(void);
+ /* Disarm, for a machine rebuild (session reset). */
+ void ppu_rasterReset(void);
++/* The journal for a rollback snapshot: the field being recorded and the last
++ * completed one, used entries only. save returns the bytes written (0: no
++ * room); load returns false on a malformed blob. */
++#define PPU_RASTER_ROLLBACK_BOUND (96u * 1024u)
++size_t ppu_rasterRollbackSave(void *data, size_t capacity);
++bool ppu_rasterRollbackLoad(const void *data, size_t size);
+ /* Build-specific journal context, captured between CPU/render passes. */
+ size_t ppu_rasterStateSize(void);
+ bool ppu_rasterStateSave(SaveLoadInfo *sli);
