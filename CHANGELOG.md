@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.7 — 2026-12-15
+
+The game runs lighter on many PCs. It has a fast and a slow way to draw the
+picture, and when RecompLauncher or the new menu had made the settings file,
+the slow one was used. It now uses the fast one, in less than half the time per
+picture. On a weak laptop this can be what was missing to hold full speed.
+
+Run-Ahead: going back after the hidden frames now restores everything the
+renderer keeps, so the picture is the same with Run-Ahead on or off.
+
+Your settings, in-game saves and save states are kept.
+
 ## 0.2.6 — 2026-12-14
 
 The Select+R menu (save states) and the rewind screen name the buttons of your

@@ -44,7 +44,7 @@ static const char *const kTags[] = {"CO-OP", "UNCENSORED", "MSU-1"};
 static int ScivPlayers(void) { return ScivPatchesPlayerCount(); }
 static const GameDef g_game = {
     "SUPER CASTLEVANIA IV", NULL, "SUPER CASTLEVANIA IV", "Super Castlevania IV Recomp",
-    "SuperCastlevaniaIvSNESRecomp.exe", "mpolizel/SCIVRecomp", "0.2.0", 0xb64ffb12u,
+    "SuperCastlevaniaIvSNESRecomp.exe", "mpolizel/SCIVRecomp", "0.2.1", 0xb64ffb12u,
     1, ScivPlayers, "ONE PLAYER GAME. TURN ON CO-OP IN EXTRAS FOR PLAYER 2.", NULL,
     "SCIV_EXTRAS_INI", ScivPatchesConfigureLauncher, kTags, NULL, 0, NULL, NULL,
     {176, 40, 40}, {96, 16, 16}, {104, 52, 144},
@@ -54,7 +54,7 @@ static const GameDef g_game = {
 static const char *const kTags[] = {"MSU-1"};
 static const GameDef g_game = {
     "BATTLETOADS", "IN BATTLEMANIACS", "BATTLETOADS IN BATTLEMANIACS", "Battletoads in Battlemaniacs Recomp",
-    "BattletoadsInBattlemaniacsSNESRecomp.exe", "mpolizel/BTTSNESRecomp", "0.2.2", 0x617ac925u,
+    "BattletoadsInBattlemaniacsSNESRecomp.exe", "mpolizel/BTTSNESRecomp", "0.2.3", 0x617ac925u,
     2, NULL, NULL, NULL,
     "BT_EXTRAS_INI", BtExtrasConfigureLauncher, kTags, NULL, 0, NULL, NULL,
     {56, 152, 64}, {24, 80, 32}, {72, 120, 64},
@@ -62,7 +62,7 @@ static const GameDef g_game = {
 #elif defined(GAME_DS)
 static const GameDef g_game = {
     "DESERT STRIKE", NULL, "DESERT STRIKE", "Desert Strike Recomp",
-    "DesertStrikeSNESRecomp.exe", "mpolizel/DSSNESRecomp", "0.1.9", 0x4ce26787u,
+    "DesertStrikeSNESRecomp.exe", "mpolizel/DSSNESRecomp", "0.2.0", 0x4ce26787u,
     1, NULL, "ONE PLAYER GAME.", NULL,
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {200, 152, 64}, {112, 80, 24}, {136, 104, 56},
@@ -70,7 +70,7 @@ static const GameDef g_game = {
 #elif defined(GAME_DKC)
 static const GameDef g_game = {
     "DONKEY KONG COUNTRY", NULL, "DONKEY KONG COUNTRY", "Donkey Kong Country Recomp",
-    "DonkeyKongCountrySNESRecomp.exe", "mpolizel/DK1SNESRecomp", "0.2.1", 0xc946dca0u,
+    "DonkeyKongCountrySNESRecomp.exe", "mpolizel/DK1SNESRecomp", "0.2.2", 0xc946dca0u,
     2, NULL, NULL, "saves/save.srm",
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {200, 120, 40}, {104, 56, 16}, {96, 80, 40},
@@ -78,7 +78,7 @@ static const GameDef g_game = {
 #elif defined(GAME_DKC2)
 static const GameDef g_game = {
     "DONKEY KONG COUNTRY 2", NULL, "DONKEY KONG COUNTRY 2", "Donkey Kong Country 2 Recomp",
-    "DonkeyKongCountry2SNESRecomp.exe", "mpolizel/DK2SNSRecomp", "0.2.2", 0x006364dbu,
+    "DonkeyKongCountry2SNESRecomp.exe", "mpolizel/DK2SNSRecomp", "0.2.3", 0x006364dbu,
     2, NULL, NULL, "saves/save.srm",
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {176, 48, 56}, {96, 20, 28}, {112, 64, 56},
@@ -86,7 +86,7 @@ static const GameDef g_game = {
 #elif defined(GAME_DKC3)
 static const GameDef g_game = {
     "DONKEY KONG COUNTRY 3", NULL, "DONKEY KONG COUNTRY 3", "Donkey Kong Country 3 Recomp",
-    "DonkeyKongCountry3SNESRecomp.exe", "mpolizel/DK3SNESRecomp", "0.2.2", 0x448eec19u,
+    "DonkeyKongCountry3SNESRecomp.exe", "mpolizel/DK3SNESRecomp", "0.2.3", 0x448eec19u,
     2, NULL, NULL, "saves/save.srm",
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {64, 136, 200}, {24, 64, 112}, {64, 104, 80},
@@ -94,7 +94,7 @@ static const GameDef g_game = {
 #elif defined(GAME_FB)
 static const GameDef g_game = {
     "FLASHBACK", "THE QUEST FOR IDENTITY", "FLASHBACK", "Flashback: The Quest for Identity Recomp",
-    "FlashbackTheQuestForIdentitySNESRecomp.exe", "mpolizel/FBSNESRecomp", "0.1.7", 0x1e6acebau,
+    "FlashbackTheQuestForIdentitySNESRecomp.exe", "mpolizel/FBSNESRecomp", "0.1.8", 0x1e6acebau,
     1, NULL, "ONE PLAYER GAME.", NULL,
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {64, 168, 184}, {24, 88, 104}, {56, 88, 120},
@@ -102,7 +102,7 @@ static const GameDef g_game = {
 #elif defined(GAME_KSS)
 static const GameDef g_game = {
     "KIRBY SUPER STAR", NULL, "KIRBY SUPER STAR", "Kirby Super Star Recomp",
-    "KirbySuperStarSNESRecomp.exe", "mpolizel/KSSSNESRecomp", "0.1.7", 0x89d0f7dcu,
+    "KirbySuperStarSNESRecomp.exe", "mpolizel/KSSSNESRecomp", "0.1.8", 0x89d0f7dcu,
     2, NULL, NULL, "saves/save.srm",
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {232, 104, 160}, {136, 40, 88}, {136, 72, 128},
@@ -110,7 +110,7 @@ static const GameDef g_game = {
 #elif defined(GAME_SF2T)
 static const GameDef g_game = {
     "STREET FIGHTER II", "TURBO", "STREET FIGHTER II TURBO", "Street Fighter II Turbo Recomp",
-    "StreetFighterIiTurboSNESRecomp.exe", "mpolizel/SFIITRecomp", "0.1.8", 0xa45cadd6u,
+    "StreetFighterIiTurboSNESRecomp.exe", "mpolizel/SFIITRecomp", "0.1.9", 0xa45cadd6u,
     2, NULL, NULL, NULL,
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {224, 120, 32}, {128, 56, 8}, {120, 72, 64},
@@ -118,7 +118,7 @@ static const GameDef g_game = {
 #elif defined(GAME_SMK)
 static const GameDef g_game = {
     "SUPER MARIO KART", NULL, "SUPER MARIO KART", "Super Mario Kart Recomp",
-    "SuperMarioKartSNESRecomp.exe", "mpolizel/SMKSNESRecomp", "0.2.1", 0xcd80db86u,
+    "SuperMarioKartSNESRecomp.exe", "mpolizel/SMKSNESRecomp", "0.2.2", 0xcd80db86u,
     2, NULL, NULL, "saves/save.srm",
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {216, 48, 40}, {120, 16, 16}, {96, 96, 112},
@@ -152,7 +152,7 @@ static const AssistRow kAssist[] = {
 };
 static const GameDef g_game = {
     "SUPER MARIO WORLD 2", "YOSHI'S ISLAND", "YOSHI'S ISLAND", "Super Mario World 2: Yoshi's Island Recomp",
-    "SuperMarioWorld2YoshisIslandSNESRecomp.exe", "mpolizel/SMW2Recomp", "0.2.6", 0xd138f224u,
+    "SuperMarioWorld2YoshisIslandSNESRecomp.exe", "mpolizel/SMW2Recomp", "0.2.7", 0xd138f224u,
     1, NULL, "ONE PLAYER GAME.", "saves/save.srm",
     "SMW2_EXTRAS_INI", Smw2ExtrasConfigureLauncher, kTags, kAssist, 6,
     "CHEATS FOR THE USA 1.0 GAME, KEPT IN CHEATS.INI. A SAVE MADE WHILE ONE IS ON KEEPS ITS EFFECT.",
@@ -162,7 +162,7 @@ static const GameDef g_game = {
 #elif defined(GAME_TSBN)
 static const GameDef g_game = {
     "THE SIMPSONS", "BART'S NIGHTMARE", "BART'S NIGHTMARE", "The Simpsons: Bart's Nightmare Recomp",
-    "TheSimpsonsBartsNightmareSNESRecomp.exe", "mpolizel/TSBNSNESRecomp", "0.1.8", 0xed1c03c2u,
+    "TheSimpsonsBartsNightmareSNESRecomp.exe", "mpolizel/TSBNSNESRecomp", "0.1.9", 0xed1c03c2u,
     1, NULL, "ONE PLAYER GAME.", NULL,
     NULL, NULL, NULL, NULL, 0, NULL, NULL,
     {240, 200, 48}, {144, 112, 16}, {104, 72, 136},

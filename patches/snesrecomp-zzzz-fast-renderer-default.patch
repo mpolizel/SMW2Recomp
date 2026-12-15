@@ -1,0 +1,16 @@
+diff --git a/runner/src/desktop/mmx_config.c b/runner/src/desktop/mmx_config.c
+index f534e18..8b9224c 100644
+--- a/runner/src/desktop/mmx_config.c
++++ b/runner/src/desktop/mmx_config.c
+@@ -668,6 +668,11 @@ static bool ParseOneConfigFile(const char *filename, int depth) {
+ void ParseConfigFile(const char *filename) {
+   g_config.mode7 = SnesHdDefaultSettings();
+   g_config.enable_audio = true;
++  /* The optimized PPU, as the generated config.ini says. A config.ini made by
++   * someone else (RecompLauncher, the SNES-style menu) has no NewRenderer line,
++   * and those players got the per-pixel reference renderer, over twice the cost
++   * of a picture. An explicit `NewRenderer = 0` is still honoured. */
++  g_config.new_renderer = true;
+   g_config.vsync = kSnesVSync_On;
+   g_config.coverage_capture = -1;
+   g_config.volume = 100;
