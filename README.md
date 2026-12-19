@@ -53,18 +53,21 @@ extras and updates. Keyboard, controller and mouse all work. During play
 START GAME continues from the same moment. With SYSTEM > START GAME DIRECTLY
 on, the menu is skipped; hold **Shift** while starting the game to see it.
 
-The launcher described in the rest of this page is still there: SYSTEM >
-**CLASSIC LAUNCHER**, or start the program with `--launcher`. It has the mods
-page and **Generate & rebuild**; if the first build stops, START on that
-screen opens its setup, which can take the build tools from a `cmake-clang-v1`
-zip you already have. Both keep their settings in the same files. The menu's
+OPTIONS also has a **MODS** page: ADD A MOD takes a `.snesmod` file, each mod
+turns on or off with left/right, and A opens its options or removes it. A
+change applies the next time the game starts. If the first build cannot fetch
+the build tools, BUILD THE GAME opens the classic setup, which can take them
+from a `cmake-clang-v1` zip you already have. The classic launcher described
+in the rest of this page is for developers now (it has **Generate &
+rebuild**): set `SNESRECOMP_CLASSIC=1` and start the program with
+`--launcher`. Both keep their settings in the same files. The menu's
 source is in `menu/`; it is built with the setup program and shipped in
 `snesmenu\`. Delete that folder and the classic launcher opens instead.
 
 [RecompLauncher](https://recomplauncher.com) can install it too: the release
 carries a `recomplauncher.json`, so the launcher asks for your ROM, builds the
-game on its own setup screen (no window of ours), and Play goes straight into
-the game. The window, renderer, shader, picture and sound settings are on the
+game on its own setup screen (no window of ours), and Play opens this menu
+with that ROM. The window, renderer, shader, picture and sound settings are on the
 game's page, and Big Picture mode opens it full screen. RecompLauncher keeps
 the game up to date itself, so the game's own update check steps aside when
 the launcher starts it; started any other way, it checks as before.
@@ -77,7 +80,7 @@ Your choice is saved in `config.ini` and kept. The upscalers include
 **xBRZ**, **Super-xBR**, **HQ2x**, **HQ3x**, **HQ4x**, **OmniScale**,
 **ScaleFX** and the neural **NNEDI3** presets.
 
-When the game was started from the classic launcher, **Ctrl+L** (or
+When the game was started from the classic launcher (see above), **Ctrl+L** (or
 **Select+L3** on a controller) reopens it: shader, window scale, volume and controls apply when you press
 **Resume**, without restarting the game. **I** cycles the audio interpolation
 between **Gaussian** (the console's own, the default), **Cubic** (crisper

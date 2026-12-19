@@ -30,6 +30,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <math.h>
@@ -40,6 +41,9 @@
 #include "font.h"
 #include "recomp_launcher.h"
 #include "games.h"
+#if SNESRECOMP_ENABLE_MODS
+#include "mod_runtime.h"
+#endif
 
 uint32_t crc32_compute(const uint8_t *data, size_t len);
 
@@ -248,8 +252,6 @@ static Opt kSystem[] = {
     {"RUN-AHEAD", kCycle, &s_cfg, "General", "RunAhead", {"OFF", "1 FRAME", "2 FRAMES", "3 FRAMES", "4 FRAMES"},
      {"0", "1", "2", "3", "4"}, 5, 0,
      "CUTS INPUT LAG BY RUNNING THE GAME AHEAD. 1 FRAME IS PLENTY. NEEDS A FASTER PC."},
-    {"CLASSIC LAUNCHER", kAction, NULL, NULL, NULL, {0}, {0}, 0, kActClassic,
-     "THE OLD LAUNCHER, FOR MODS AND FOR REBUILDING THE GAME. PRESS A TO OPEN IT."},
     {"RESTORE DEFAULTS", kAction, NULL, NULL, NULL, {0}, {0}, 0, kActDefaults,
      "PUTS VIDEO, SOUND, SYSTEM AND CONTROLS BACK AS THEY CAME. SAVES ARE NOT TOUCHED."},
 };
@@ -272,8 +274,8 @@ static Opt kUpdates[] = {
      "A VERSION YOU CHOSE TO SKIP IS NOT OFFERED AGAIN. PRESS A TO HAVE IT OFFERED AGAIN."},
 };
 
-enum { kControls, kVideoS, kSoundS, kHotkeysS, kSystemS, kSavesS, kExtrasS, kAssistS, kUpdatesS, kAbout, kSections };
-static const char *kSectionName[kSections] = {"CONTROLS", "VIDEO", "SOUND", "HOTKEYS", "SYSTEM", "SAVES", "EXTRAS", "ASSIST", "UPDATES", "ABOUT"};
+enum { kControls, kVideoS, kSoundS, kHotkeysS, kSystemS, kSavesS, kExtrasS, kModsS, kAssistS, kUpdatesS, kAbout, kSections };
+static const char *kSectionName[kSections] = {"CONTROLS", "VIDEO", "SOUND", "HOTKEYS", "SYSTEM", "SAVES", "EXTRAS", "MODS", "ASSIST", "UPDATES", "ABOUT"};
 /* the sections this game shows, in order; s_section indexes this list */
 static int s_secs[kSections], s_nsec;
 static int s_section;
@@ -295,6 +297,8 @@ static Opt *SectionOpts(int s, int *n)
 /* Which sections this game shows, and its ASSIST rows (cheats.ini). Called
  * again once the extras code has said how many hacks it has. */
 static int s_nx;   /* how many EXTRAS the game's code has (set further down) */
+static const RecompLauncherCModProvider *s_mp;   /* the mod catalog, once the game is built */
+static int s_from_rl;   /* started by RecompLauncher, which keeps the game up to date itself */
 static void BuildSections(void)
 {
     static char nums[64][4];
@@ -315,6 +319,8 @@ static void BuildSections(void)
     for (int k = 0; k < kSections; ++k) {
         if (k == kSavesS && !g_game.sram) continue;
         if (k == kExtrasS && !s_nx) continue;
+        if (k == kModsS && !s_mp) continue;
+        if (k == kUpdatesS && s_from_rl) continue;
         if (k == kAssistS && !g_game.nassist) continue;
         s_secs[s_nsec++] = k;
     }
@@ -914,6 +920,8 @@ static RecompLauncherCGameInfo s_gi;
 static const RecompLauncherHostExtra *s_x;
 static int s_nx;
 static int s_xpage = -1;   /* the extra whose page is open, or -1 for the list */
+static int s_mpage = -1;   /* MODS: the mod whose page is open, or -1 for the list */
+static int s_mtop;         /* MODS: the first row shown when there are more than fit */
 
 static int XSubs(const RecompLauncherHostExtra *x) { return x->sub_count ? x->sub_count() : 0; }
 static int XRows(const RecompLauncherHostExtra *x) { return 2 + XSubs(x) + (x->link_url ? 1 : 0); }
@@ -965,7 +973,7 @@ static int SDLCALL CheckThread(void *ud)
 }
 
 /* ---- file and folder dialogs (answered on another thread) ---- */
-enum { kPickRom = 100, kPickGameRom, kPickShader, kPickSave };
+enum { kPickRom = 100, kPickGameRom, kPickShader, kPickSave, kPickMod };
 static SDL_Mutex *s_pick_mx;
 static char s_pick_path[1200];
 static int s_pick_for = -1;
@@ -1003,6 +1011,8 @@ static void OpenPicker(int who, bool folder, const char *const *patterns, int np
 
 /* ---- first-time setup: the ROM, then the pack's own --prepare ---- */
 static char s_rom[1200], s_rom_msg[160];
+static char s_game_id[96], s_rom_sha[96];
+static char s_rom_arg[1200];   /* --rom from RecompLauncher: the ROM it keeps for this game */
 static int s_rom_ok;
 static uint32_t s_rom_expect;
 static SDL_Mutex *s_prep_mx;
@@ -1024,6 +1034,17 @@ static void LoadRomIdentity(void)
     if (!t) return;
     const char *k = strstr(t, "expected_crc32");
     if (k && (k = strchr(k, '='))) s_rom_expect = (uint32_t)strtoul(k + 1, NULL, 16);
+    /* what a mod's [[target]] names, for the MODS section */
+    static const char *const keys[2] = {"expected_sha256", "game_id"};
+    char *outs[2] = {s_rom_sha, s_game_id};
+    for (int i = 0; i < 2; ++i) {
+        const char *v = strstr(t, keys[i]);
+        if (!v || !(v = strchr(v, '='))) continue;
+        for (++v; *v == ' ' || *v == '"'; ++v) {}
+        int n = 0;
+        while (v[n] && v[n] != '"' && v[n] != '\r' && v[n] != '\n' && v[n] != ' ' && n < 79) { outs[i][n] = v[n]; ++n; }
+        outs[i][n] = 0;
+    }
     SDL_free(t);
 }
 
@@ -1298,6 +1319,8 @@ static void SetSection(int s)
     s_section = (s + s_nsec) % s_nsec;
     s_row = 0;
     s_xpage = -1;
+    s_mpage = -1;
+    s_mtop = 0;
     s_angle_target = s_section * 0.35f;
 }
 
@@ -1317,6 +1340,7 @@ static void RunGame(bool classic)
         rom[i] = 0;
         SDL_free(t);
     }
+    if (s_rom_arg[0] && Exists(s_rom_arg)) snprintf(rom, sizeof rom, "%s", s_rom_arg);
     if ((!rom[0] || !Exists(rom)) && s_rom_ok && s_rom[0]) {   /* the first start: only the setup knows the ROM so far */
         char line[1300];
         snprintf(rom, sizeof rom, "%s", s_rom);
@@ -1493,6 +1517,7 @@ static void ActSetup(int a)
         STARTUPINFOA si = {sizeof si};
         PROCESS_INFORMATION pi;
         snprintf(cmd, sizeof cmd, "\"%s\" --launcher", s_setup_exe);
+        _putenv_s("SNESRECOMP_CLASSIC", "1");    /* this one time the old wizard, not this menu */
         if (!s_test && CreateProcessA(s_setup_exe, cmd, NULL, NULL, FALSE, 0, NULL, s_base, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -1543,6 +1568,193 @@ static void ActExtras(int a)
     }
 }
 
+/* ---- MODS: the framework's mod catalog (mods\preloaded beside the game), the
+ * same code and files the classic launcher's Mods page used. The game reads
+ * mods\preloaded\state.toml when it starts and turns on what is there, so a
+ * change is written at once (commit) and applies the next time the game starts. */
+#define MODS_VIS 9
+static char s_mroot[1300];
+static int s_mfeat[256], s_nmf;      /* the catalog's index of each mod shown */
+static int s_mremove;                /* REMOVE pressed once: press again to be sure */
+
+static void Upper(const char *in, char *out, size_t cap)
+{
+    Ascii(in, out, cap);
+    for (char *c = out; *c; ++c) *c = (char)SDL_toupper(*c);
+}
+
+static void ModsInit(void)
+{
+#if SNESRECOMP_ENABLE_MODS
+    char gx[1300];
+    snprintf(gx, sizeof gx, "%s%s", s_gamedir, g_game.exe);
+    if (s_mp || !s_game_id[0] || !Exists(gx)) return;   /* the catalog arrives with the build */
+    snprintf(s_mroot, sizeof s_mroot, "%smods\\preloaded", s_gamedir);
+    if (snes_mod_runtime_initialize_c(s_mroot, s_game_id, s_rom_sha)) s_mp = snes_mod_runtime_launcher_provider_c();
+#endif
+}
+
+static void ModsList(void)
+{
+    s_nmf = 0;
+    if (!s_mp) return;
+    int n = s_mp->feature_count(s_mp->ctx);
+    RecompLauncherCModFeature f;
+    for (int i = 0; i < n && s_nmf < 256; ++i) {
+        if (!s_mp->feature_get(s_mp->ctx, i, &f)) continue;
+        if (f.hidden && (!f.enabled || s_mp->hide_hidden_features)) continue;   /* as the classic list */
+        s_mfeat[s_nmf++] = i;
+    }
+}
+
+static bool ModsFeature(int k, RecompLauncherCModFeature *f)
+{
+    return s_mp && k >= 0 && k < s_nmf && s_mp->feature_get(s_mp->ctx, s_mfeat[k], f);
+}
+
+static void ModsError(void)
+{
+    char m[160];
+    const char *e = s_mp->last_error ? s_mp->last_error(s_mp->ctx) : "";
+    Upper(e && e[0] ? e : "THAT DID NOT WORK.", m, sizeof m);
+    Toast(m);
+    SND_BACK();
+}
+
+/* Write the choices where the game reads them. A conflict between two mods is
+ * not written: the toast says what to fix. */
+static bool ModsSave(void)
+{
+    if (s_test && !SDL_getenv("SNESMENU_SAVE")) return true;
+    if (s_mp->commit(s_mp->ctx, NULL)) return true;
+    ModsError();
+    return false;
+}
+
+static bool ModsRemovable(const RecompLauncherCModFeature *f)
+{
+    RecompLauncherCModPackage pk;
+    for (int i = 0, n = s_mp->package_count(s_mp->ctx); i < n; ++i)
+        if (s_mp->package_get(s_mp->ctx, i, &pk) && !strcmp(pk.id, f->package_id)) return pk.removable != 0;
+    return false;
+}
+
+static void ModsEnable(const RecompLauncherCModFeature *f, int on)
+{
+    if (!s_mp->feature_enable(s_mp->ctx, f->package_id, f->id, on)) { ModsError(); return; }
+    if (ModsSave()) SND_CHANGE();
+}
+
+/* An option's value as the menu shows it. */
+static void ModsOptValue(const RecompLauncherCModFeature *f, const RecompLauncherCModOption *o, char *out, size_t cap)
+{
+    if (o->type == RECOMP_MOD_OPTION_BOOLEAN) { snprintf(out, cap, "%s", !strcmp(o->value, "true") ? "ON" : "OFF"); return; }
+    if (o->type == RECOMP_MOD_OPTION_CHOICE) {
+        RecompLauncherCModChoice c;
+        for (int i = 0; s_mp->feature_choice_get(s_mp->ctx, f->package_id, f->id, o->id, i, &c); ++i)
+            if (!strcmp(c.value, o->value)) { Upper(c.label, out, cap); return; }
+    }
+    if (o->type == RECOMP_MOD_OPTION_INTEGER && o->display_divisor > 1) {
+        long long v = atoll(o->value);
+        snprintf(out, cap, "%lld.%02lld", v / o->display_divisor, (v % o->display_divisor) * 100 / o->display_divisor);
+        return;
+    }
+    Upper(o->value, out, cap);
+}
+
+static void ModsOptStep(const RecompLauncherCModFeature *f, const RecompLauncherCModOption *o, int d)
+{
+    char v[RECOMP_LAUNCHER_MOD_VALUE_MAX];
+    if (o->disabled) { Toast("ANOTHER OPTION OF THIS MOD DECIDES THIS ONE NOW."); SND_BACK(); return; }
+    if (o->type == RECOMP_MOD_OPTION_BOOLEAN) {
+        snprintf(v, sizeof v, "%s", strcmp(o->value, "true") ? "true" : "false");
+    } else if (o->type == RECOMP_MOD_OPTION_CHOICE) {
+        RecompLauncherCModChoice c;
+        int n = 0, cur = 0;
+        while (s_mp->feature_choice_get(s_mp->ctx, f->package_id, f->id, o->id, n, &c)) { if (!strcmp(c.value, o->value)) cur = n; ++n; }
+        if (n < 2) return;
+        s_mp->feature_choice_get(s_mp->ctx, f->package_id, f->id, o->id, (cur + d + n) % n, &c);
+        snprintf(v, sizeof v, "%s", c.value);
+    } else if (o->type == RECOMP_MOD_OPTION_INTEGER) {
+        long long x = atoll(o->value) + d * (o->step > 0 ? o->step : 1);
+        if (x < o->min_value || x > o->max_value) return;
+        snprintf(v, sizeof v, "%lld", x);
+    } else {
+        Toast("THIS ONE IS SET IN THE MOD'S OWN FILES.");
+        SND_BACK();
+        return;
+    }
+    if (!s_mp->feature_set_option(s_mp->ctx, f->package_id, f->id, o->id, v)) { ModsError(); return; }
+    if (ModsSave()) SND_CHANGE();
+}
+
+static void ModsInstall(const char *path)
+{
+    if (!s_mp) { Toast("BUILD THE GAME FIRST: MODS ARE ADDED TO IT."); SND_BACK(); return; }
+    int before = s_mp->feature_count(s_mp->ctx);
+    if (!s_mp->install_archive(s_mp->ctx, path)) { ModsError(); return; }
+    ModsSave();
+    ModsList();
+    Toast(s_mp->feature_count(s_mp->ctx) > before ? "MOD ADDED. TURN IT ON IN THE LIST." : "MOD UPDATED.");
+    SND_OK();
+}
+
+static void ActMods(int a)
+{
+    ModsList();
+    if (a != kOk) s_mremove = 0;
+    if (s_mpage < 0) {
+        int rows = 2 + s_nmf;
+        if (a == kBack) { s_focus_right = 0; SND_BACK(); return; }
+        if (a == kUp || a == kDown) { s_row = (s_row + (a == kDown ? 1 : rows - 1)) % rows; SND_MOVE(); return; }
+        if (s_row == 0 && a == kOk) {
+            static const char *const pats[] = {"*.snesmod"};
+            OpenPicker(kPickMod, false, pats, 1, "SNES Recomp mod (.snesmod)");
+            SND_OK();
+            return;
+        }
+        if (s_row == 1 && a == kOk) {
+            SHCreateDirectoryExA(NULL, s_mroot, NULL);
+            if (!s_test) ShellExecuteA(NULL, "open", s_mroot, NULL, NULL, SW_SHOWNORMAL);
+            Toast("THE MODS FOLDER OPENED.");
+            SND_OK();
+            return;
+        }
+        RecompLauncherCModFeature f;
+        if (!ModsFeature(s_row - 2, &f)) return;
+        if (a == kLeft || a == kRight) ModsEnable(&f, !f.enabled);
+        else if (a == kOk) { s_mpage = s_row - 2; s_row = 0; s_mtop = 0; SND_OK(); }
+        return;
+    }
+    RecompLauncherCModFeature f;
+    if (!ModsFeature(s_mpage, &f)) { s_mpage = -1; s_row = 0; return; }
+    int oc = f.option_count, rows = 1 + oc + (ModsRemovable(&f) ? 1 : 0);
+    if (a == kBack) { s_row = s_mpage + 2; s_mpage = -1; s_mtop = 0; SND_BACK(); return; }
+    if (a == kUp || a == kDown) { s_row = (s_row + (a == kDown ? 1 : rows - 1)) % rows; SND_MOVE(); return; }
+    int d = a == kLeft ? -1 : (a == kRight || a == kOk) ? 1 : 0;
+    if (!d) return;
+    if (s_row == 0) { ModsEnable(&f, !f.enabled); return; }
+    if (s_row <= oc) {
+        RecompLauncherCModOption o;
+        if (s_mp->feature_option_get(s_mp->ctx, f.package_id, f.id, s_row - 1, &o)) ModsOptStep(&f, &o, d);
+        return;
+    }
+    if (a != kOk) return;
+    if (!s_mremove) { s_mremove = 1; SND_MOVE(); return; }
+    s_mremove = 0;
+    /* the catalog keeps a mod that is still on: turn all of it off first */
+    RecompLauncherCModFeature g;
+    for (int i = 0, n = s_mp->feature_count(s_mp->ctx); i < n; ++i)
+        if (s_mp->feature_get(s_mp->ctx, i, &g) && g.enabled && !strcmp(g.package_id, f.package_id))
+            s_mp->feature_enable(s_mp->ctx, g.package_id, g.id, 0);
+    if (!s_mp->remove_package(s_mp->ctx, f.package_id, f.package_version)) { ModsError(); return; }
+    ModsSave();
+    s_mpage = -1;
+    s_row = 0;
+    Toast("THE MOD IS GONE.");
+    SND_OK();
+}
+
 static void Act(int a)
 {
     if (s_screen == kScrSetup) { ActSetup(a); return; }
@@ -1562,13 +1774,14 @@ static void Act(int a)
     if (!s_focus_right) {
         if (a == kUp || a == kDown) { SetSection(s_section + (a == kDown ? 1 : -1)); SND_MOVE(); }
         else if (a == kOk || a == kRight) {
-            if (n || SEC() == kControls || SEC() == kHotkeysS || SEC() == kAbout || (SEC() == kExtrasS && s_nx)) {
+            if (n || SEC() == kControls || SEC() == kHotkeysS || SEC() == kAbout || (SEC() == kExtrasS && s_nx) || SEC() == kModsS) {
                 s_focus_right = 1; s_row = 0; s_xpage = -1; s_ctrl_row = 1; s_ctrl_col = 0; s_hot_row = 0; s_hot_col = 0; SND_OK();
             }
         } else if (a == kBack) { s_screen = kScrTitle; SND_BACK(); }
         return;
     }
     if (SEC() == kExtrasS) { ActExtras(a); return; }
+    if (SEC() == kModsS) { ActMods(a); return; }
     if (a == kBack) { s_focus_right = 0; SND_BACK(); return; }
     if (SEC() == kControls) {
         int r = s_ctrl_row, p = s_ctrl_player;
@@ -1661,10 +1874,6 @@ static void Act(int a)
             SDL_DetachThread(SDL_CreateThread(CheckThread, "check", NULL));
         } else if (o->cur == kActSkipped) {
             IniSet(&s_upd, "Update", "SkipVersion", "");
-        } else if (o->cur == kActClassic) {
-            SND_OK();
-            RunGame(true);
-            return;
         } else if (o->cur == kActDefaults) {
             if (!s_defaults_armed) { s_defaults_armed = 1; SND_MOVE(); return; }
             s_defaults_armed = 0;
@@ -1919,6 +2128,102 @@ static const char *DrawExtras(Uint64 frame)
     return NULL;
 }
 
+/* MODS: the list (add, folder, then each mod), or one mod's page. Draws its own help. */
+static void ModsTitle(char *out, size_t cap)
+{
+    RecompLauncherCModFeature f;
+    if (ModsFeature(s_mpage, &f)) Ascii(f.name, out, cap); else snprintf(out, cap, "MODS");
+}
+
+static void ModsHelp(const char *text, float y, Col c)
+{
+    Fill(480, y, 712, 4, kSel, 255);
+    Wrap(text, 480, y + 16, 44, 2, c, 24, SDL_clamp((int)((604 - (y + 16)) / 24), 1, 5));
+}
+
+static void DrawMods(Uint64 frame)
+{
+    ModsList();
+    char lab[160], val[96], help[900];
+    RecompLauncherCModFeature f;
+    int rows = s_mpage < 0 ? 2 + s_nmf : 0;
+    if (s_mpage >= 0) {
+        if (!ModsFeature(s_mpage, &f)) { s_mpage = -1; return; }
+        rows = 1 + f.option_count + (ModsRemovable(&f) ? 1 : 0);
+    }
+    if (s_row >= rows) s_row = rows - 1;
+    if (s_row < s_mtop) s_mtop = s_row;
+    if (s_row >= s_mtop + MODS_VIS) s_mtop = s_row - MODS_VIS + 1;
+    int vis = SDL_min(rows, MODS_VIS), sp = rows > 5 ? MODS_VIS : rows;
+    for (int i = s_mtop; i < s_mtop + vis; ++i) {
+        bool on = s_focus_right && i == s_row;
+        int k = i - s_mtop;
+        if (s_mpage < 0) {
+            RecompLauncherCModFeature g;
+            if (i == 0) Row(k, sp, "ADD A MOD", "PRESS A", false, on, kSoft, frame);
+            else if (i == 1) Row(k, sp, "OPEN MODS FOLDER", "PRESS A", false, on, kSoft, frame);
+            else if (ModsFeature(i - 2, &g)) {
+                Upper(g.name, lab, sizeof lab);
+                Row(k, sp, lab, g.enabled ? "ON" : "OFF", true, on, g.has_error ? kRed : g.enabled ? kGreen : kSoft, frame);
+            }
+        } else if (i == 0) {
+            Row(k, sp, "USE IT", f.enabled ? "ON" : "OFF", true, on, f.has_error ? kRed : kSoft, frame);
+        } else if (i <= f.option_count) {
+            RecompLauncherCModOption o;
+            if (!s_mp->feature_option_get(s_mp->ctx, f.package_id, f.id, i - 1, &o)) continue;
+            Upper(o.label, lab, sizeof lab);
+            ModsOptValue(&f, &o, val, sizeof val);
+            bool cycles = !o.disabled && o.type <= RECOMP_MOD_OPTION_INTEGER;
+            Row(k, sp, lab, val, cycles, on, cycles ? kSoft : kMuted, frame);
+        } else {
+            Row(k, sp, "REMOVE THE MOD", s_mremove ? "A AGAIN: SURE?" : "PRESS A", false, on, s_mremove ? kGold : kSoft, frame);
+        }
+    }
+    float hy = RowY(vis - 1, sp) + 40;
+    if (s_mtop > 0) Text("MORE ABOVE", 1192 - TextW("MORE ABOVE", 2), 192, 2, kMuted);
+    if (s_mtop + vis < rows) Text("MORE BELOW", 1192 - TextW("MORE BELOW", 2), hy - 28, 2, kMuted);
+    if (!s_focus_right && s_mpage < 0) {
+        ModsHelp(s_nmf ? "MODS MADE FOR THIS PORT (.SNESMOD FILES). THE GAME TURNS ON THE ONES SET ON WHEN IT STARTS."
+                       : "NO MODS YET. A MOD MADE FOR THIS PORT IS A .SNESMOD FILE: ADD IT HERE.", hy, kSoft);
+        return;
+    }
+    if (s_mpage < 0 && s_row < 2) {
+        ModsHelp(s_row == 0 ? "PRESS A TO CHOOSE A .SNESMOD FILE. IT IS CHECKED, THEN COPIED INTO THE GAME'S MODS FOLDER."
+                            : "PRESS A TO OPEN THE FOLDER WHERE THE GAME KEEPS ITS MODS.", hy, kSoft);
+        return;
+    }
+    RecompLauncherCModFeature g = f;
+    if (s_mpage < 0 && !ModsFeature(s_row - 2, &g)) return;
+    /* a problem first, in red; else what the row is */
+    char why[600] = "";
+    if (g.has_error || (s_mp->diagnostic_count && s_mp->diagnostic_count(s_mp->ctx, g.package_id, g.id) > 0)) {
+        RecompLauncherCModDiagnostic dg;
+        if (s_mp->diagnostic_count && s_mp->diagnostic_get(s_mp->ctx, g.package_id, g.id, 0, &dg)) snprintf(why, sizeof why, "%s", dg.message);
+        else snprintf(why, sizeof why, "%s", g.status);
+    }
+    if (why[0]) { Upper(why, help, sizeof help); ModsHelp(help, hy, kRed); return; }
+    if (s_mpage >= 0 && s_row >= 1 && s_row <= g.option_count) {
+        RecompLauncherCModOption o;
+        if (s_mp->feature_option_get(s_mp->ctx, g.package_id, g.id, s_row - 1, &o)) {
+            Upper(o.description[0] ? o.description : o.label, help, sizeof help);
+            ModsHelp(help, hy, kSoft);
+        }
+        return;
+    }
+    if (s_mpage >= 0 && s_row > g.option_count) {
+        ModsHelp("TAKES THE MOD OUT OF THIS GAME. THE .SNESMOD FILE YOU ADDED IT FROM IS NOT TOUCHED.", hy, kSoft);
+        return;
+    }
+    char by[200] = "";
+    if (g.author[0]) snprintf(by, sizeof by, " BY %s", g.author);
+    snprintf(val, sizeof val, "%s", g.package_version);
+    char raw[900];
+    snprintf(raw, sizeof raw, "%s%s%s%s. %s", g.package_name, by, val[0] ? ", V" : "", val,
+             s_mpage < 0 ? (g.description[0] ? g.description : "A: ITS OPTIONS. LEFT/RIGHT: ON/OFF.") : g.description);
+    Upper(raw, help, sizeof help);
+    ModsHelp(help, hy, kSoft);
+}
+
 /* A row of the controls page: label left, value right (with arrows if it cycles). */
 static void CRow(int id, float y, const char *label, const char *value, bool arrows, bool on, Col vc, Uint64 frame)
 {
@@ -2065,6 +2370,7 @@ static void DrawMenu(Uint64 frame)
     Window(440, 120, 792, 496);
     char title[96];
     if (SEC() == kExtrasS && s_xpage >= 0) Ascii(s_x[s_xpage].label, title, sizeof title);
+    else if (SEC() == kModsS && s_mpage >= 0) ModsTitle(title, sizeof title);
     else snprintf(title, sizeof title, "%s", kSectionName[SEC()]);
     for (char *c = title; *c; ++c) *c = (char)SDL_toupper(*c);
     TextS(title, 480, 152, 3, kGold);
@@ -2089,6 +2395,9 @@ static void DrawMenu(Uint64 frame)
     }
     case kExtrasS:
         help = DrawExtras(frame);
+        break;
+    case kModsS:
+        DrawMods(frame);
         break;
     case kAbout:
     {
@@ -2280,15 +2589,18 @@ static void Mouse(int kind, float x, float y)
         SND_MOVE();
         break;
     case kHitRow: case kHitArrow:
-        if (!s_focus_right || s_row != h->a) {
+    {
+        int want = h->a + (SEC() == kModsS ? s_mtop : 0);
+        if (!s_focus_right || s_row != want) {
             if (!s_focus_right) { s_ctrl_row = 1; s_hot_row = 0; }
             s_focus_right = 1;
-            s_row = h->a;
+            s_row = want;
             s_defaults_armed = 0;
             if (!click) SND_MOVE();
         }
         if (click) Act(h->kind == kHitArrow ? (h->b < 0 ? kLeft : kRight) : kOk);
         break;
+    }
     case kHitCRow: case kHitCArrow:
     {
         int *row = SEC() == kControls ? &s_ctrl_row : SEC() == kHotkeysS ? &s_hot_row : &s_row;
@@ -2353,11 +2665,12 @@ static bool ResolveLayout(void)
 static void AfterSetup(void)
 {
     LoadAllSettings();
+    ModsInit();          /* the catalog comes with the build */
+    BuildSections();
 }
 
 int main(int argc, char **argv)
 {
-    (void)argc; (void)argv;
     const char *script = SDL_getenv("SNESMENU_SCRIPT");
     s_test = script && SDL_getenv("SNESMENU_SHOTDIR");
     if (s_test) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -2377,7 +2690,12 @@ int main(int argc, char **argv)
     BuildSections();
     for (int s = 0; s < kSections; ++s) { int n; Opt *o = SectionOpts(s, &n); for (int i = 0; i < n; ++i) o[i].def = o[i].cur; }
     bool need_setup = ResolveLayout();
-    for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--setup") && s_setup_exe[0]) need_setup = true;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--setup") && s_setup_exe[0]) need_setup = true;
+        if (!strcmp(argv[i], "--rom") && i + 1 < argc) snprintf(s_rom_arg, sizeof s_rom_arg, "%s", argv[++i]);
+    }
+    const char *rl = SDL_getenv("RECOMPLAUNCHER");
+    s_from_rl = rl && !strcmp(rl, "1");
     LoadAllSettings();
     LoadRomIdentity();
     /* SYSTEM > GAME ROM shows the ROM in use and if it is right; the setup
@@ -2390,6 +2708,7 @@ int main(int argc, char **argv)
         if (rt) { snprintf(line, sizeof line, "%.*s", (int)strcspn(rt, "\r\n"), rt); SDL_free(rt); }
         if (line[0] && Exists(line)) RomPicked(line);
     }
+    if (s_rom_arg[0] && Exists(s_rom_arg)) RomPicked(s_rom_arg);   /* RecompLauncher's ROM */
     if (need_setup && s_rom_ok) s_setup_row = 1;
     char xp[1300];
     snprintf(xp, sizeof xp, "%sextras.ini", s_gamedir);
@@ -2399,6 +2718,7 @@ int main(int argc, char **argv)
         s_x = s_gi.host_extras;
         s_nx = s_gi.num_host_extras;
     }
+    ModsInit();
     BuildSections();
     size_t vn = 0;
     char vp[1100];
@@ -2599,6 +2919,7 @@ int main(int argc, char **argv)
             ShaderNeedsOpenGL(sh);
             SND_OK();
         }
+        else if (who == kPickMod) ModsInstall(picked);
         else if (who >= 0 && who < s_nx) { s_x[who].set_path(picked); SND_OK(); }
 
         int prep = SDL_GetAtomicInt(&s_prep_state);
