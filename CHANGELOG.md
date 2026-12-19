@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.8 — 2026-12-19
+
+The menu has a MODS page. ADD A MOD takes a `.snesmod` file made for this
+port, each mod turns on or off with left/right, and A opens its options or
+removes it. A change applies the next time the game starts. Mods used to be
+only in the classic launcher.
+
+Started from RecompLauncher, the game now opens this menu too, with the ROM
+RecompLauncher keeps for it, so the options, extras and mods are all there.
+UPDATES is hidden in that case, since RecompLauncher updates the game itself.
+Ctrl+L during play comes back to the menu.
+
+The classic launcher no longer shows. It is left for developers (start the
+program with `--launcher` and `SNESRECOMP_CLASSIC=1`), and the setup still
+falls back on it when the build tools cannot be downloaded.
+
+Your settings, saves and save states are kept.
+
 ## 0.2.7 — 2026-12-15
 
 The game runs lighter on many PCs. It has a fast and a slow way to draw the

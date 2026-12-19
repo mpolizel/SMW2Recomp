@@ -152,7 +152,7 @@ static const AssistRow kAssist[] = {
 };
 static const GameDef g_game = {
     "SUPER MARIO WORLD 2", "YOSHI'S ISLAND", "YOSHI'S ISLAND", "Super Mario World 2: Yoshi's Island Recomp",
-    "SuperMarioWorld2YoshisIslandSNESRecomp.exe", "mpolizel/SMW2Recomp", "0.2.7", 0xd138f224u,
+    "SuperMarioWorld2YoshisIslandSNESRecomp.exe", "mpolizel/SMW2Recomp", "0.2.8", 0xd138f224u,
     1, NULL, "ONE PLAYER GAME.", "saves/save.srm",
     "SMW2_EXTRAS_INI", Smw2ExtrasConfigureLauncher, kTags, kAssist, 6,
     "CHEATS FOR THE USA 1.0 GAME, KEPT IN CHEATS.INI. A SAVE MADE WHILE ONE IS ON KEEPS ITS EFFECT.",
