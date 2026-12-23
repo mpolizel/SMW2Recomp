@@ -1,0 +1,637 @@
+diff --git a/host/snesrecomp_codegen_host.c b/host/snesrecomp_codegen_host.c
+index 4e513ddc..22bcc571 100644
+--- a/host/snesrecomp_codegen_host.c
++++ b/host/snesrecomp_codegen_host.c
+@@ -682,6 +682,549 @@ static int read_pack_version(const char* root, char* out, size_t cap) {
+     return json_get_string(buf, "version", out, cap);
+ }
+ 
++/* Built-in toolchain download and unzip for Windows hosts without curl.exe or
++ * tar.exe. Windows 10 and 11 ship both, but a plain Wine prefix has neither,
++ * so under Wine "Download latest portable toolchain" and "Browse zip..." both
++ * failed (BTTSNESRecomp issue 3). WinHTTP is part of Windows and of Wine; it
++ * is loaded at run time so no build needs another import library. The zip
++ * reader handles what the toolchain zip uses: stored and deflated entries,
++ * no zip64, no encryption. Every entry's CRC-32 and size are checked.
++ *
++ * Plain C, Windows only, no state outside the calls. */
++#if defined(_WIN32)
++
++#include <winhttp.h>
++
++/* ---------------------------------------------------------------- download */
++
++typedef HINTERNET(WINAPI* sbf_open_fn)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
++typedef BOOL(WINAPI* sbf_crack_fn)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTS);
++typedef HINTERNET(WINAPI* sbf_connect_fn)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
++typedef HINTERNET(WINAPI* sbf_request_fn)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR,
++                                          LPCWSTR, LPCWSTR*, DWORD);
++typedef BOOL(WINAPI* sbf_send_fn)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD,
++                                  DWORD_PTR);
++typedef BOOL(WINAPI* sbf_receive_fn)(HINTERNET, LPVOID);
++typedef BOOL(WINAPI* sbf_query_fn)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD,
++                                   LPDWORD);
++typedef BOOL(WINAPI* sbf_read_fn)(HINTERNET, LPVOID, DWORD, LPDWORD);
++typedef BOOL(WINAPI* sbf_close_fn)(HINTERNET);
++typedef BOOL(WINAPI* sbf_timeouts_fn)(HINTERNET, int, int, int, int);
++
++/* Download url (http or https, redirects followed) to dest. timeout_ms 0 keeps
++ * WinHTTP's defaults. Returns 1 when the whole body arrived with HTTP 200. */
++static int sbf_download(const char* url, const char* dest, int timeout_ms,
++                        char* err, size_t cap) {
++    HMODULE dll = LoadLibraryA("winhttp.dll");
++    if (!dll) {
++        snprintf(err, cap, "winhttp.dll is not available.");
++        return 0;
++    }
++#define SBF_GET(T, name) T name##_p = (T)(void*)GetProcAddress(dll, #name)
++    SBF_GET(sbf_open_fn, WinHttpOpen);
++    SBF_GET(sbf_crack_fn, WinHttpCrackUrl);
++    SBF_GET(sbf_connect_fn, WinHttpConnect);
++    SBF_GET(sbf_request_fn, WinHttpOpenRequest);
++    SBF_GET(sbf_send_fn, WinHttpSendRequest);
++    SBF_GET(sbf_receive_fn, WinHttpReceiveResponse);
++    SBF_GET(sbf_query_fn, WinHttpQueryHeaders);
++    SBF_GET(sbf_read_fn, WinHttpReadData);
++    SBF_GET(sbf_close_fn, WinHttpCloseHandle);
++    SBF_GET(sbf_timeouts_fn, WinHttpSetTimeouts);
++#undef SBF_GET
++    if (!WinHttpOpen_p || !WinHttpCrackUrl_p || !WinHttpConnect_p ||
++        !WinHttpOpenRequest_p || !WinHttpSendRequest_p ||
++        !WinHttpReceiveResponse_p || !WinHttpQueryHeaders_p ||
++        !WinHttpReadData_p || !WinHttpCloseHandle_p) {
++        FreeLibrary(dll);
++        snprintf(err, cap, "winhttp.dll lacks a needed function.");
++        return 0;
++    }
++
++    int ok = 0;
++    HINTERNET ses = NULL, con = NULL, req = NULL;
++    FILE* out = NULL;
++    wchar_t wurl[2048], host[256], path[2048];
++    if (!MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 2048)) {
++        snprintf(err, cap, "Download address too long.");
++        goto done;
++    }
++    URL_COMPONENTS uc;
++    memset(&uc, 0, sizeof(uc));
++    uc.dwStructSize = sizeof(uc);
++    uc.lpszHostName = host;
++    uc.dwHostNameLength = 256;
++    uc.lpszUrlPath = path;
++    uc.dwUrlPathLength = 2048;
++    if (!WinHttpCrackUrl_p(wurl, 0, 0, &uc)) {
++        snprintf(err, cap, "Bad download address.");
++        goto done;
++    }
++    ses = WinHttpOpen_p(L"snesrecomp-setup", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
++                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
++    if (!ses) {
++        snprintf(err, cap, "Could not start WinHTTP (error %lu).",
++                 (unsigned long)GetLastError());
++        goto done;
++    }
++    if (timeout_ms > 0 && WinHttpSetTimeouts_p)
++        WinHttpSetTimeouts_p(ses, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
++    con = WinHttpConnect_p(ses, host, uc.nPort, 0);
++    req = con ? WinHttpOpenRequest_p(con, L"GET", path, NULL, WINHTTP_NO_REFERER,
++                                     WINHTTP_DEFAULT_ACCEPT_TYPES,
++                                     uc.nScheme == INTERNET_SCHEME_HTTPS
++                                         ? WINHTTP_FLAG_SECURE : 0)
++              : NULL;
++    if (!req || !WinHttpSendRequest_p(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
++                                      WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
++        !WinHttpReceiveResponse_p(req, NULL)) {
++        snprintf(err, cap, "Download failed (network error %lu).",
++                 (unsigned long)GetLastError());
++        goto done;
++    }
++    DWORD status = 0, slen = sizeof(status);
++    WinHttpQueryHeaders_p(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen,
++                          WINHTTP_NO_HEADER_INDEX);
++    if (status != 200) {
++        snprintf(err, cap, "Download failed (HTTP %lu).", (unsigned long)status);
++        goto done;
++    }
++    out = fopen(dest, "wb");
++    if (!out) {
++        snprintf(err, cap, "Cannot write %s", dest);
++        goto done;
++    }
++    static char buf[1 << 16];
++    for (;;) {
++        DWORD got = 0;
++        if (!WinHttpReadData_p(req, buf, sizeof(buf), &got)) {
++            snprintf(err, cap, "Download interrupted (error %lu).",
++                     (unsigned long)GetLastError());
++            goto done;
++        }
++        if (got == 0) break;
++        if (fwrite(buf, 1, got, out) != got) {
++            snprintf(err, cap, "Disk full while downloading.");
++            goto done;
++        }
++    }
++    ok = 1;
++done:
++    if (out && fclose(out) != 0) ok = 0;
++    if (!ok && out) remove(dest);
++    if (req) WinHttpCloseHandle_p(req);
++    if (con) WinHttpCloseHandle_p(con);
++    if (ses) WinHttpCloseHandle_p(ses);
++    FreeLibrary(dll);
++    return ok;
++}
++
++/* ------------------------------------------------------------------ inflate */
++
++typedef struct {
++    const unsigned char* in;
++    size_t in_len, in_pos;
++    unsigned long bitbuf;
++    int bitcnt;
++    unsigned char win[32768]; /* last 32 KiB written, for back references */
++    unsigned long out_total;
++    unsigned win_pos;
++    FILE* out;
++    unsigned long crc;
++    int fail;
++} SbfInflate;
++
++static unsigned long g_sbf_crc_table[256];
++
++static void sbf_crc_init(void) {
++    if (g_sbf_crc_table[1]) return;
++    for (unsigned long n = 0; n < 256; ++n) {
++        unsigned long c = n;
++        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320UL ^ (c >> 1) : c >> 1;
++        g_sbf_crc_table[n] = c;
++    }
++}
++
++static unsigned long sbf_crc(unsigned long crc, const unsigned char* p, size_t n) {
++    crc ^= 0xFFFFFFFFUL;
++    while (n--) crc = g_sbf_crc_table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
++    return crc ^ 0xFFFFFFFFUL;
++}
++
++static void sbf_flush(SbfInflate* s, unsigned from, unsigned to) {
++    if (to <= from) return;
++    s->crc = sbf_crc(s->crc, s->win + from, to - from);
++    if (fwrite(s->win + from, 1, to - from, s->out) != to - from) s->fail = 1;
++}
++
++static void sbf_put(SbfInflate* s, unsigned char c) {
++    s->win[s->win_pos++] = c;
++    s->out_total++;
++    if (s->win_pos == sizeof(s->win)) {
++        sbf_flush(s, 0, sizeof(s->win));
++        s->win_pos = 0;
++    }
++}
++
++static int sbf_bits(SbfInflate* s, int need) {
++    while (s->bitcnt < need) {
++        if (s->in_pos >= s->in_len) {
++            s->fail = 1;
++            return 0;
++        }
++        s->bitbuf |= (unsigned long)s->in[s->in_pos++] << s->bitcnt;
++        s->bitcnt += 8;
++    }
++    int v = (int)(s->bitbuf & ((1UL << need) - 1));
++    s->bitbuf >>= need;
++    s->bitcnt -= need;
++    return v;
++}
++
++/* Canonical Huffman table: count[len] codes of each length, symbol[] in
++ * code order (the decoding scheme of zlib's puff.c). */
++typedef struct {
++    short count[16];
++    short symbol[320];
++} SbfHuff;
++
++static int sbf_decode(SbfInflate* s, const SbfHuff* h) {
++    int code = 0, first = 0, index = 0;
++    for (int len = 1; len <= 15; ++len) {
++        code |= sbf_bits(s, 1);
++        if (s->fail) return -1;
++        int count = h->count[len];
++        if (code - count < first) return h->symbol[index + (code - first)];
++        index += count;
++        first += count;
++        first <<= 1;
++        code <<= 1;
++    }
++    s->fail = 1;
++    return -1;
++}
++
++static int sbf_build(SbfHuff* h, const short* lengths, int n) {
++    short offs[16];
++    memset(h->count, 0, sizeof(h->count));
++    for (int i = 0; i < n; ++i) h->count[lengths[i]]++;
++    if (h->count[0] == n) return 0; /* no codes: only valid for distances */
++    int left = 1;
++    for (int len = 1; len <= 15; ++len) {
++        left <<= 1;
++        left -= h->count[len];
++        if (left < 0) return -1; /* over-subscribed */
++    }
++    offs[1] = 0;
++    for (int len = 1; len < 15; ++len) offs[len + 1] = offs[len] + h->count[len];
++    for (int i = 0; i < n; ++i)
++        if (lengths[i]) h->symbol[offs[lengths[i]]++] = (short)i;
++    return left;
++}
++
++static int sbf_codes(SbfInflate* s, const SbfHuff* lc, const SbfHuff* dc) {
++    static const short lbase[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23,
++                                    27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
++                                    163, 195, 227, 258};
++    static const short lext[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
++                                   2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
++    static const short dbase[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65,
++                                    97, 129, 193, 257, 385, 513, 769, 1025, 1537,
++                                    2049, 3073, 4097, 6145, 8193, 12289, 16385,
++                                    24577};
++    static const short dext[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
++                                   6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
++                                   13, 13};
++    for (;;) {
++        int sym = sbf_decode(s, lc);
++        if (s->fail || sym < 0) return 0;
++        if (sym < 256) {
++            sbf_put(s, (unsigned char)sym);
++        } else if (sym == 256) {
++            return 1;
++        } else {
++            sym -= 257;
++            if (sym >= 29) return 0;
++            int len = lbase[sym] + sbf_bits(s, lext[sym]);
++            int ds = sbf_decode(s, dc);
++            if (s->fail || ds < 0 || ds >= 30) return 0;
++            unsigned long dist = (unsigned long)dbase[ds] + (unsigned long)sbf_bits(s, dext[ds]);
++            if (s->fail || dist > s->out_total || dist > sizeof(s->win)) return 0;
++            while (len--) {
++                unsigned from = (s->win_pos + sizeof(s->win) - dist) & (sizeof(s->win) - 1);
++                sbf_put(s, s->win[from]);
++            }
++        }
++        if (s->fail) return 0;
++    }
++}
++
++static int sbf_inflate(SbfInflate* s) {
++    static SbfHuff flc, fdc;
++    static int fixed_ready = 0;
++    if (!fixed_ready) {
++        short l[288];
++        int i = 0;
++        for (; i < 144; ++i) l[i] = 8;
++        for (; i < 256; ++i) l[i] = 9;
++        for (; i < 280; ++i) l[i] = 7;
++        for (; i < 288; ++i) l[i] = 8;
++        sbf_build(&flc, l, 288);
++        for (i = 0; i < 30; ++i) l[i] = 5;
++        sbf_build(&fdc, l, 30);
++        fixed_ready = 1;
++    }
++    int last;
++    do {
++        last = sbf_bits(s, 1);
++        int type = sbf_bits(s, 2);
++        if (s->fail) return 0;
++        if (type == 0) {
++            s->bitbuf = 0;
++            s->bitcnt = 0;
++            if (s->in_pos + 4 > s->in_len) return 0;
++            unsigned len = s->in[s->in_pos] | (s->in[s->in_pos + 1] << 8);
++            unsigned nlen = s->in[s->in_pos + 2] | (s->in[s->in_pos + 3] << 8);
++            s->in_pos += 4;
++            if (len != (~nlen & 0xFFFF) || s->in_pos + len > s->in_len) return 0;
++            while (len--) sbf_put(s, s->in[s->in_pos++]);
++        } else if (type == 1) {
++            if (!sbf_codes(s, &flc, &fdc)) return 0;
++        } else if (type == 2) {
++            static const short order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5,
++                                            11, 4, 12, 3, 13, 2, 14, 1, 15};
++            short lengths[320];
++            SbfHuff lc, dc;
++            int nlen = sbf_bits(s, 5) + 257;
++            int ndist = sbf_bits(s, 5) + 1;
++            int ncode = sbf_bits(s, 4) + 4;
++            if (s->fail || nlen > 286 || ndist > 30) return 0;
++            int i = 0;
++            for (; i < ncode; ++i) lengths[order[i]] = (short)sbf_bits(s, 3);
++            for (; i < 19; ++i) lengths[order[i]] = 0;
++            if (s->fail || sbf_build(&lc, lengths, 19) != 0) return 0;
++            for (i = 0; i < nlen + ndist;) {
++                int sym = sbf_decode(s, &lc);
++                if (s->fail || sym < 0) return 0;
++                if (sym < 16) {
++                    lengths[i++] = (short)sym;
++                } else {
++                    short v = 0;
++                    int rep;
++                    if (sym == 16) {
++                        if (i == 0) return 0;
++                        v = lengths[i - 1];
++                        rep = 3 + sbf_bits(s, 2);
++                    } else if (sym == 17) {
++                        rep = 3 + sbf_bits(s, 3);
++                    } else {
++                        rep = 11 + sbf_bits(s, 7);
++                    }
++                    if (s->fail || i + rep > nlen + ndist) return 0;
++                    while (rep--) lengths[i++] = v;
++                }
++            }
++            if (lengths[256] == 0) return 0;
++            int e = sbf_build(&lc, lengths, nlen);
++            if (e < 0 || (e > 0 && nlen - lc.count[0] != 1)) return 0;
++            e = sbf_build(&dc, lengths + nlen, ndist);
++            if (e < 0 || (e > 0 && ndist - dc.count[0] != 1)) return 0;
++            if (!sbf_codes(s, &lc, &dc)) return 0;
++        } else {
++            return 0;
++        }
++    } while (!last);
++    sbf_flush(s, 0, s->win_pos);
++    return !s->fail;
++}
++
++/* --------------------------------------------------------------------- unzip */
++
++static unsigned sbf_u16(const unsigned char* p) { return p[0] | (p[1] << 8); }
++static unsigned long sbf_u32(const unsigned char* p) {
++    return p[0] | (p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
++}
++
++static void sbf_mkdirs(char* path) {
++    for (char* p = path + 1; *p; ++p) {
++        if (*p == '\\') {
++            *p = '\0';
++            CreateDirectoryA(path, NULL);
++            *p = '\\';
++        }
++    }
++    CreateDirectoryA(path, NULL);
++}
++
++/* An entry name that stays inside the destination: relative, no "..", no
++ * drive or stream colon. */
++static int sbf_safe_name(const char* n) {
++    if (!n[0] || n[0] == '/' || n[0] == '\\' || strchr(n, ':')) return 0;
++    const char* p = n;
++    while (*p) {
++        const char* q = p;
++        while (*q && *q != '/' && *q != '\\') ++q;
++        if (q - p == 2 && p[0] == '.' && p[1] == '.') return 0;
++        p = *q ? q + 1 : q;
++    }
++    return 1;
++}
++
++/* Extract every entry of zip under dest (which must exist). */
++static int sbf_unzip(const char* zip, const char* dest, char* err, size_t cap) {
++    sbf_crc_init();
++    FILE* f = fopen(zip, "rb");
++    if (!f) {
++        snprintf(err, cap, "Cannot open %s", zip);
++        return 0;
++    }
++    int ok = 0;
++    unsigned char* cd = NULL;
++    unsigned char* data = NULL;
++    SbfInflate* st = NULL;
++    _fseeki64(f, 0, SEEK_END);
++    long long size = _ftelli64(f);
++    unsigned char tail[65557];
++    long long tail_len = size < (long long)sizeof(tail) ? size : (long long)sizeof(tail);
++    _fseeki64(f, size - tail_len, SEEK_SET);
++    if (tail_len < 22 || fread(tail, 1, (size_t)tail_len, f) != (size_t)tail_len) {
++        snprintf(err, cap, "Not a zip file.");
++        goto done;
++    }
++    long long e = tail_len - 22;
++    while (e >= 0 && sbf_u32(tail + e) != 0x06054b50UL) --e;
++    if (e < 0) {
++        snprintf(err, cap, "Not a zip file (no end record).");
++        goto done;
++    }
++    unsigned entries = sbf_u16(tail + e + 10);
++    unsigned long cd_size = sbf_u32(tail + e + 12);
++    unsigned long cd_off = sbf_u32(tail + e + 16);
++    if (entries == 0xFFFF || cd_size == 0xFFFFFFFFUL || cd_off == 0xFFFFFFFFUL) {
++        snprintf(err, cap, "Zip64 archives are not supported.");
++        goto done;
++    }
++    cd = (unsigned char*)malloc(cd_size ? cd_size : 1);
++    st = (SbfInflate*)malloc(sizeof(SbfInflate));
++    if (!cd || !st) {
++        snprintf(err, cap, "Out of memory.");
++        goto done;
++    }
++    _fseeki64(f, (long long)cd_off, SEEK_SET);
++    if (fread(cd, 1, cd_size, f) != cd_size) {
++        snprintf(err, cap, "Zip directory is truncated.");
++        goto done;
++    }
++    size_t p = 0;
++    for (unsigned i = 0; i < entries; ++i) {
++        if (p + 46 > cd_size || sbf_u32(cd + p) != 0x02014b50UL) {
++            snprintf(err, cap, "Zip directory is damaged.");
++            goto done;
++        }
++        unsigned flags = sbf_u16(cd + p + 8);
++        unsigned method = sbf_u16(cd + p + 10);
++        unsigned long crc = sbf_u32(cd + p + 16);
++        unsigned long csize = sbf_u32(cd + p + 20);
++        unsigned long usize = sbf_u32(cd + p + 24);
++        unsigned nlen = sbf_u16(cd + p + 28);
++        unsigned xlen = sbf_u16(cd + p + 30);
++        unsigned clen = sbf_u16(cd + p + 32);
++        unsigned long loff = sbf_u32(cd + p + 42);
++        if (p + 46 + nlen > cd_size || nlen >= 1024) {
++            snprintf(err, cap, "Zip directory is damaged.");
++            goto done;
++        }
++        char name[1024];
++        memcpy(name, cd + p + 46, nlen);
++        name[nlen] = '\0';
++        p += 46 + (size_t)nlen + xlen + clen;
++        if (!sbf_safe_name(name)) {
++            snprintf(err, cap, "Unsafe path in zip: %s", name);
++            goto done;
++        }
++        if (flags & 1) {
++            snprintf(err, cap, "Encrypted zip entries are not supported.");
++            goto done;
++        }
++        char out_path[2600];
++        int n = snprintf(out_path, sizeof(out_path), "%s\\%s", dest, name);
++        if (n <= 0 || (size_t)n >= sizeof(out_path)) {
++            snprintf(err, cap, "Path too long: %s", name);
++            goto done;
++        }
++        for (char* c = out_path; *c; ++c)
++            if (*c == '/') *c = '\\';
++        size_t ol = strlen(out_path);
++        if (out_path[ol - 1] == '\\') { /* directory entry */
++            out_path[ol - 1] = '\0';
++            sbf_mkdirs(out_path);
++            continue;
++        }
++        {
++            char* slash = strrchr(out_path, '\\');
++            *slash = '\0';
++            sbf_mkdirs(out_path);
++            *slash = '\\';
++        }
++        unsigned char lh[30];
++        _fseeki64(f, (long long)loff, SEEK_SET);
++        if (fread(lh, 1, 30, f) != 30 || sbf_u32(lh) != 0x04034b50UL) {
++            snprintf(err, cap, "Zip entry header is damaged: %s", name);
++            goto done;
++        }
++        _fseeki64(f, (long long)loff + 30 + sbf_u16(lh + 26) + sbf_u16(lh + 28), SEEK_SET);
++        free(data);
++        data = (unsigned char*)malloc(csize ? csize : 1);
++        if (!data) {
++            snprintf(err, cap, "Out of memory.");
++            goto done;
++        }
++        if (fread(data, 1, csize, f) != csize) {
++            snprintf(err, cap, "Zip is truncated at %s", name);
++            goto done;
++        }
++        FILE* o = fopen(out_path, "wb");
++        if (!o) {
++            snprintf(err, cap, "Cannot write %s", out_path);
++            goto done;
++        }
++        int good;
++        unsigned long got_crc, got_size;
++        if (method == 0) {
++            good = fwrite(data, 1, csize, o) == csize;
++            got_crc = sbf_crc(0, data, csize);
++            got_size = csize;
++        } else if (method == 8) {
++            memset(st, 0, sizeof(*st));
++            st->in = data;
++            st->in_len = csize;
++            st->out = o;
++            good = sbf_inflate(st);
++            got_crc = st->crc;
++            got_size = st->out_total;
++        } else {
++            fclose(o);
++            snprintf(err, cap, "Unsupported zip compression (%u) for %s", method, name);
++            goto done;
++        }
++        if (fclose(o) != 0) good = 0;
++        if (!good || got_crc != crc || got_size != usize) {
++            snprintf(err, cap, "Zip entry is damaged: %s", name);
++            goto done;
++        }
++    }
++    ok = 1;
++done:
++    free(data);
++    free(cd);
++    free(st);
++    fclose(f);
++    return ok;
++}
++
++#endif /* _WIN32 */
++
+ /* Run a command line to completion, output discarded. Hidden window on
+  * Windows: system() flashes a console over the launcher for every curl/tar. */
+ static int run_cmdline_wait(const char* cmdline, unsigned long* code) {
+@@ -711,6 +1254,18 @@ static int run_cmdline_wait(const char* cmdline, unsigned long* code) {
+ #endif
+ }
+ 
++/* Windows: curl.exe and tar.exe come with Windows 10 and 11 but not with Wine.
++ * When they are missing or fail, the built-in WinHTTP download and zip reader
++ * take over. SNESRECOMP_BUILTIN_FETCH=1 uses the built-in ones directly. */
++static int builtin_fetch_forced(void) {
++#if defined(_WIN32)
++    const char* v = getenv("SNESRECOMP_BUILTIN_FETCH");
++    return v && v[0] == '1';
++#else
++    return 0;
++#endif
++}
++
+ static int download_file(const char* url, const char* dest, char* err, size_t cap) {
+     char parent[1400], cmd[4096];
+     unsigned long code = 1;
+@@ -725,7 +1280,18 @@ static int download_file(const char* url, const char* dest, char* err, size_t ca
+     snprintf(cmd, sizeof(cmd),
+              "curl" SNESRECOMP_EXE_SUFFIX
+              " -fsSL --retry 3 --retry-delay 2 -o \"%s\" \"%s\"", dest, url);
+-    if (!run_cmdline_wait(cmd, &code) || code != 0) {
++    if (builtin_fetch_forced() || !run_cmdline_wait(cmd, &code) || code != 0) {
++#if defined(_WIN32)
++        char why[300];
++        remove(dest);
++        step_log_line("curl unavailable or failed; downloading with WinHTTP");
++        if (sbf_download(url, dest, 0, why, sizeof(why)))
++            return path_is_file(dest);
++        snprintf(err, cap, "Toolchain download failed: %s "
++                 "Check your network, or pick a cmake-clang-v1 zip you downloaded.",
++                 why);
++        return 0;
++#endif
+         snprintf(err, cap, "Toolchain download failed (curl exit %lu). "
+                  "Check your network, or pick a cmake-clang-v1 zip you downloaded.",
+                  code);
+@@ -746,12 +1312,24 @@ static int extract_zip(const char* zip, const char* dest, char* err, size_t cap)
+     /* bsdtar (Windows 10+, macOS) and GNU tar both extract .zip; unzip is the
+      * fallback for Linux hosts whose tar lacks libarchive. */
+     snprintf(cmd, sizeof(cmd), "tar" SNESRECOMP_EXE_SUFFIX " -xf \"%s\" -C \"%s\"", zip, dest);
+-    if (!run_cmdline_wait(cmd, &code) || code != 0) {
++    if (builtin_fetch_forced() || !run_cmdline_wait(cmd, &code) || code != 0) {
++#if defined(_WIN32)
++        /* No unzip on Windows either; a half-done tar is cleared first. */
++        char why[300];
++        rmtree_path(dest);
++        mkdir_p(dest);
++        step_log_line("tar unavailable or failed; unpacking with the built-in zip reader");
++        if (!sbf_unzip(zip, dest, why, sizeof(why))) {
++            snprintf(err, cap, "Failed to extract the toolchain zip: %s", why);
++            return 0;
++        }
++#else
+         snprintf(cmd, sizeof(cmd), "unzip -q \"%s\" -d \"%s\"", zip, dest);
+         if (!run_cmdline_wait(cmd, &code) || code != 0) {
+             snprintf(err, cap, "Failed to extract the toolchain zip (tar/unzip).");
+             return 0;
+         }
++#endif
+     }
+     char root[1400];
+     if (!resolve_pack_under(dest, root, sizeof(root))) {
+@@ -855,7 +1433,16 @@ static int host_toolchain_update_available(char* local_ver, size_t local_cap,
+              " -fsSL --connect-timeout 5 --max-time 15 -o \"%s\" "
+              "\"https://api.github.com/repos/%s/releases/latest\"", tmp, SNESRECOMP_TC_REPO);
+     unsigned long code = 1;
+-    if (!run_cmdline_wait(cmd, &code) || code != 0) return 0;
++    if (builtin_fetch_forced() || !run_cmdline_wait(cmd, &code) || code != 0) {
++#if defined(_WIN32)
++        char why[300], api[256];
++        snprintf(api, sizeof(api), "https://api.github.com/repos/%s/releases/latest",
++                 SNESRECOMP_TC_REPO);
++        if (!sbf_download(api, tmp, 15000, why, sizeof(why))) return 0;
++#else
++        return 0;
++#endif
++    }
+     FILE* f = fopen(tmp, "rb");
+     if (!f) return 0;
+     char buf[8192];

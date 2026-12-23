@@ -218,6 +218,8 @@ git -C snesrecomp apply ../patches/snesrecomp-zzzz-performance-log.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-raster-journal-rollback.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-runahead-between-frames.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-runahead-wai-latch.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzzz-wine-rebuild-log.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzzzz-wine-toolchain-fetch.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-toggle.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-widescreen.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-x-assist-options.patch
@@ -268,6 +270,20 @@ per-line journals, and the hidden frames drew a picture nobody sees. Now the
 picture is the same with Run-Ahead on or off. Save states keep their size and
 format: the wait flag uses a byte that was always zero, and older states load
 as before.
+
+`snesrecomp-zzzz-wine-rebuild-log.patch` makes the first-start build work
+under Wine and Proton. The rebuild script sent the build output through
+PowerShell to write the log; Wine's `powershell.exe` never reads its input, so
+the build stopped once the pipe was full. The output now goes straight to
+`build\snesrecomp_rebuild.log`, which also keeps cmake's own exit code; on a
+failure the window lists the error lines from the log.
+
+`snesrecomp-zzzzz-wine-toolchain-fetch.patch` lets the setup get the build
+tools without `curl.exe` and `tar.exe`, which Windows 10 and 11 include and a
+plain Wine prefix does not. When they are missing or fail, the toolchain is
+downloaded with WinHTTP and unpacked by a small zip reader inside the setup
+(stored and deflated entries, every CRC checked, no path outside the folder).
+`SNESRECOMP_BUILTIN_FETCH=1` uses these directly.
 
 `snesrecomp-raster-oam-and-hdma.patch` is the renderer fix shared with the
 other ports: per-line sprite tables, HDMA set up in vblank, and vblank writes

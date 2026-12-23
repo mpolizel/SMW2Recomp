@@ -1,0 +1,32 @@
+diff --git a/host/snesrecomp_codegen_host.c b/host/snesrecomp_codegen_host.c
+index 0097c817..4e513ddc 100644
+--- a/host/snesrecomp_codegen_host.c
++++ b/host/snesrecomp_codegen_host.c
+@@ -1331,17 +1331,19 @@ static int write_windows_deferred_rebuild_helper(char* err_msg, size_t err_cap)
+             "    exit /b 1\r\n"
+             "  )\r\n"
+             ")\r\n"
+-            "echo Building...\r\n"
+-            /* The console shows the build live; the log keeps it for a
+-             * failure report after the window has gone. */
++            "echo Building. This takes a few minutes, please wait.\r\n"
++            "echo Log: %%BUILD_DIR%%\\snesrecomp_rebuild.log\r\n"
++            /* Redirected, never piped: Wine's powershell.exe is a stub that
++             * never reads its input, so a full pipe stopped the build there
++             * (BTTSNESRecomp issue 3). A redirect also keeps cmake's own exit
++             * code, so a failed build is still caught below. */
+             "\"%%CMAKE%%\" --build \"%%BUILD_DIR%%\" --parallel "
+-            "--target \"%%TARGET%%\" 2>&1 | "
+-            "\"%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$w = [IO.File]::AppendText($env:BUILD_DIR + '\\snesrecomp_rebuild.log'); "
+-            "$f = 0; $input | ForEach-Object { $_; $w.WriteLine($_); "
+-            "if ($_ -match '^FAILED: |build stopped|^CMake Error') { $f = 1 } }; "
+-            "$w.Close(); exit $f\"\r\n"
++            "--target \"%%TARGET%%\" >>\"%%BUILD_DIR%%\\snesrecomp_rebuild.log\" 2>&1\r\n"
+             "if errorlevel 1 (\r\n"
+             "  echo.\r\n"
++            "  echo Errors from the log:\r\n"
++            "  findstr /I /C:\"FAILED: \" /C:\"error\" \"%%BUILD_DIR%%\\snesrecomp_rebuild.log\"\r\n"
++            "  echo.\r\n"
+             "  echo Build failed. Fix the errors above, then rebuild manually.\r\n"
+             "  pause\r\n"
+             "  exit /b 1\r\n"
