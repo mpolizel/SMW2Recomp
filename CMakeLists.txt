@@ -40,6 +40,7 @@ add_executable(SuperMarioWorld2YoshisIslandSNESRecomp
     ${SNESRECOMP_RUNNER_SOURCES}
     src/main.c
     src/smw2_update.c
+    src/smw2_achievements.c
     src/smw2_cheats.c
     src/smw2_extras.c
     src/host_contract.c
@@ -94,6 +95,10 @@ target_compile_definitions(SuperMarioWorld2YoshisIslandSNESRecomp PRIVATE
     SNES_GAME_TITLE="Super Mario World 2 Yoshis Island"
 )
 snesrecomp_target_sdl(SuperMarioWorld2YoshisIslandSNESRecomp)
+
+# Recomp Achievements (RecompLauncher), src/smw2_achievements.c.
+add_subdirectory("${CMAKE_SOURCE_DIR}/ext/rl-achievements/sdk" "${CMAKE_BINARY_DIR}/rl_achievements" EXCLUDE_FROM_ALL)
+target_link_libraries(SuperMarioWorld2YoshisIslandSNESRecomp PRIVATE rl_achievements)
 
 # The desktop host: launcher flow, ROM resolution, config.ini + [KeyMap],
 # window + SDL/OpenGL presenters, audio, gamepads, the save-state browser and

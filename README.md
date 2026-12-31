@@ -72,6 +72,14 @@ game's page, and Big Picture mode opens it full screen. RecompLauncher keeps
 the game up to date itself, so the game's own update check steps aside when
 the launcher starts it; started any other way, it checks as before.
 
+Started from RecompLauncher, the game also works with
+[Recomp Achievements](https://recomplauncher.com/achievements): it tells the
+launcher that it was opened and lets it read the console's memory, so the
+launcher can see a finished level or the end of the game. The list of
+achievements is kept by RecompLauncher. Loading a save state makes the rest of
+that session count as Casual. The code is `src/smw2_achievements.c`; started any
+other way, it does nothing.
+
 In the launcher, **Settings → Shader** lists the scanline, CRT and upscaler
 presets; choosing one switches the renderer to OpenGL automatically. A fresh
 install starts with no shader (the plain picture), the lightest option for
@@ -475,7 +483,8 @@ than mis-executing ten frames in.
 |---|---|
 | `recomp/` | Analysis input: `bank*.cfg`, `symbols.toml`, generated `funcs.h` |
 | `rom_identity.txt` | ROM digests — read by the build, `tools/regen.sh` and CI |
-| `src/` | Host code you own: `main.c`, `game_rtl.c`, `smw2_update.c` |
+| `src/` | Host code you own: `main.c`, `game_rtl.c`, `smw2_update.c`, `smw2_achievements.c` |
+| `ext/rl-achievements/` | Recomp Achievements library (its own license) |
 | `src/gen/` | Generated C. Never committed — regenerate locally |
 | `assets/shaders/` | Scanline, CRT and upscaler presets for the launcher |
 | `patches/` | Changes to the framework submodules (see above) |
@@ -516,7 +525,8 @@ additional permission in `snesrecomp/PERMISSIONS.md`
 donations such as the Buy Me a Coffee link above: the game stays free; the changes
 in `patches/` apply to that framework and fall under its terms. The shaders
 under `assets/shaders/_libretro/` come from libretro/glsl-shaders and keep each
-author's license in their file headers. None of these cover the game data,
+author's license in their file headers. The library in
+`ext/rl-achievements/` keeps its own license there. None of these cover the game data,
 which is not distributed here.
 
 ---

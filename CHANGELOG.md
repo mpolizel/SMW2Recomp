@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.10 — 2026-12-31
+
+Works with Recomp Achievements when RecompLauncher starts the game. Until now
+the game never told the launcher what happened in it, so nobody could unlock
+anything. The game now reports that it was opened and lets the launcher read
+the console's memory, which is how it sees a finished level or the end of the
+game. The achievements themselves are a list kept by RecompLauncher.
+
+Loading a save state never unlocks anything by itself, and what comes after it
+in that session counts as Casual. Started any other way, the game does none of
+this.
+
+Your settings, saves and save states are kept.
+
 ## 0.2.9 — 2026-12-23
 
 Under Wine or Proton on Linux, the first start no longer stalls on

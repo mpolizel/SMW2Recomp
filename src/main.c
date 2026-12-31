@@ -44,6 +44,7 @@
 
 #include "config.h"
 #include "smw2_update.h"
+#include "smw2_achievements.h"
 #include "smw2_cheats.h"
 #include "smw2_extras.h"
 #include "common_rtl.h"
@@ -552,6 +553,9 @@ static void Smw2EndFrame(const uint8_t *field, unsigned number)
     }
 }
 
+static void Smw2RomLoaded(const uint8_t *rom, size_t size) { (void)rom; (void)size; Smw2AchStart(); }
+static void Smw2AfterFrame(const SnesDesktopHostFrameStats *stats) { (void)stats; Smw2AchFrame(); }
+
 static const SnesDesktopHostGame kGameHost = {
     .display_name        = "Super Mario World 2: Yoshi's Island",
     .window_title        = "Super Mario World 2: Yoshi's Island",
@@ -565,6 +569,9 @@ static const SnesDesktopHostGame kGameHost = {
     .num_players         = 1,
     .shader_supported    = 1,
     .after_config        = Smw2AfterConfig,
+    .on_rom_loaded       = Smw2RomLoaded,
+    .after_run_frame     = Smw2AfterFrame,
+    .on_shutdown         = Smw2AchStop,
     /* Fan hacks and MSU-1 packs chosen in the launcher, applied in memory:
      * see smw2_extras.c. */
     .replace_rom         = Smw2ReplaceRom,
