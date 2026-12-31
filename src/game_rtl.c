@@ -35,7 +35,11 @@
 #include "game_rtl.h"
 
 #include "beam_frame_driver.h"
+#include "common_cpu_infra.h"
 #include "common_rtl.h"
+#include "cpu_state.h"
+#include "snes/interp_bridge.h"
+#include "snes/snes.h"
 #include "smw2_achievements.h"
 
 /* Save states carry the CPU's place too, not only memory.
@@ -90,6 +94,26 @@ void GameSessionReset(void)
     snes_beam_frame_driver_reset();
 }
 
+/* The Reset hotkey (Ctrl+R by default). RtlReset clears the machine but not
+ * the CPU's place in the program: the driver and the interpreter both kept the
+ * old resume point, so the game went on from there over zeroed memory and the
+ * screen stayed black. Put the CPU back at power-on, so the next frame boots
+ * from the reset vector. Its clocks restart at 0 with the coprocessors', which
+ * cart_reset has just zeroed: left running, an SA-1 or Super FX would first
+ * catch up on the whole session. The battery RAM is not touched. */
+static void GameHardwareReset(void)
+{
+    cpu_state_init(&g_cpu, g_ram);
+    interp_bridge_set_master_deadline(0);
+    interp_bridge_set_lle_resume_pc(0);
+    interp_bridge_reset_dynamic_cache();
+    (void)interp_bridge_lle_took_wai();         /* reading clears the latch */
+    (void)interp_bridge_lle_took_quiescent();
+    snes_beam_frame_driver_reset();
+    rtl_reset_host_pacing();                    /* anchored to the new clock */
+    g_snes->beamMasterLast = g_cpu.master_cycles;
+}
+
 const RtlGameInfo kGameInfo = {
     .title = "supermarioworld2yoshisisland",
     .initialize = NULL,
@@ -97,6 +121,7 @@ const RtlGameInfo kGameInfo = {
     .draw_ppu_frame = &GameDrawPpuFrame,
     .save_name_prefix = "save",
     .session_reset = &GameSessionReset,
+    .hardware_reset = &GameHardwareReset,
     .state_save_extra = &GameStateSaveExtra,
     .state_load_extra = &GameStateLoadExtra,
     .on_state_loaded = &GameStateLoaded,
