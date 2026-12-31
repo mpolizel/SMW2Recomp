@@ -108,14 +108,14 @@ target_link_libraries(SuperMarioWorld2YoshisIslandSNESRecomp PRIVATE rl_achievem
 # Add TIER2 once this port reads the interpreter-gap manifest after each run.
 snesrecomp_target_desktop_host(SuperMarioWorld2YoshisIslandSNESRecomp)
 
-# Windows: the Recomp Launcher's "R" (assets/windows/recomp.ico) is the
+# Windows: the SNES-style icon (assets/windows/snes.ico) is the
 # executable's icon -- Explorer, the taskbar and the game window all show it.
 if(WIN32)
     if(NOT MSVC)
         enable_language(RC)
     endif()
     set(_recomp_icon_rc "${CMAKE_CURRENT_BINARY_DIR}/SuperMarioWorld2YoshisIslandSNESRecomp_recomp_icon.rc")
-    file(WRITE "${_recomp_icon_rc}.in" "1 ICON \"${CMAKE_SOURCE_DIR}/assets/windows/recomp.ico\"\n")
+    file(WRITE "${_recomp_icon_rc}.in" "1 ICON \"${CMAKE_SOURCE_DIR}/assets/windows/snes.ico\"\n")
     configure_file("${_recomp_icon_rc}.in" "${_recomp_icon_rc}" COPYONLY)
     target_sources(SuperMarioWorld2YoshisIslandSNESRecomp PRIVATE "${_recomp_icon_rc}")
 endif()
@@ -198,7 +198,7 @@ if(WIN32 AND SNESRECOMP_SETUP_HOST)
         ${SNESRECOMP_ROOT}/runner/src/mod_runtime.cpp)
     set(_menu_rc "${CMAKE_CURRENT_BINARY_DIR}/SMW2Menu.rc")
     file(WRITE "${_menu_rc}.in"
-        "1 ICON \"${CMAKE_SOURCE_DIR}/assets/windows/recomp.ico\"\n"
+        "1 ICON \"${CMAKE_SOURCE_DIR}/assets/windows/snes.ico\"\n"
         "1 24 \"${SNESRECOMP_ROOT}/runner/windows/snesrecomp_utf8.manifest\"\n")
     configure_file("${_menu_rc}.in" "${_menu_rc}" COPYONLY)
     target_sources(SMW2Menu PRIVATE "${_menu_rc}")

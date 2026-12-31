@@ -2674,7 +2674,7 @@ int main(int argc, char **argv)
     const char *script = SDL_getenv("SNESMENU_SCRIPT");
     s_test = script && SDL_getenv("SNESMENU_SHOTDIR");
     if (s_test) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-    SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");        /* menu.rc: the "R" on the title bar */
+    SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");        /* menu.rc: the icon on the title bar */
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");  /* and on the taskbar */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | (s_test ? 0 : SDL_INIT_AUDIO))) return 1;
     snprintf(s_base, sizeof s_base, "%s", SDL_GetBasePath());

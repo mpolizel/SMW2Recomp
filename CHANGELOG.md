@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.11 — 2026-12-31
+
+Reset (Ctrl+R) starts the game again. It used to leave a black screen, and the
+only way out was to close the game: the console's memory was cleared, but the
+game carried on from where it was instead of starting over. In-game saves and
+save states are not touched by a reset.
+
+The game and its menu have a new icon: four coloured buttons in the style of
+the SNES controller, in place of the RecompLauncher "R".
+
+Your settings, saves and save states are kept.
+
 ## 0.2.10 — 2026-12-31
 
 Works with Recomp Achievements when RecompLauncher starts the game. Until now
