@@ -227,6 +227,7 @@ git -C snesrecomp apply ../patches/snesrecomp-zzzz-raster-journal-rollback.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-runahead-between-frames.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-runahead-wai-latch.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzz-wine-rebuild-log.patch
+git -C snesrecomp apply ../patches/snesrecomp-zzzzz-gpu-warm-up.patch
 git -C snesrecomp apply ../patches/snesrecomp-zzzzz-wine-toolchain-fetch.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-toggle.patch
 git -C recomp-ui apply ../patches/recomp-ui-host-widescreen.patch
@@ -285,6 +286,12 @@ PowerShell to write the log; Wine's `powershell.exe` never reads its input, so
 the build stopped once the pipe was full. The output now goes straight to
 `build\snesrecomp_rebuild.log`, which also keeps cmake's own exit code; on a
 failure the window lists the error lines from the log.
+
+`snesrecomp-zzzzz-gpu-warm-up.patch` prepares the graphics card before the
+first picture. HD Mode 7 built its programs on the first Mode 7 picture, so the
+game could stop for about a tenth of a second in the middle of play. They, and
+the screen filter in use, are now built and drawn once at start. Adapted from
+the framework's own later change (snesrecomp f4e40283).
 
 `snesrecomp-zzzzz-wine-toolchain-fetch.patch` lets the setup get the build
 tools without `curl.exe` and `tar.exe`, which Windows 10 and 11 include and a

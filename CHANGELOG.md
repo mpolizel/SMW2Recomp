@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.12 — 2026-12-31
+
+The game could stop for about a tenth of a second the first time a Mode 7
+picture (a rotating or scaling background) came up with HD Mode 7 on: the
+programs for the graphics card were built at that moment. They, and the screen
+filter in use, are now prepared before the first picture. The picture itself
+does not change.
+
+Your settings, saves and save states are kept.
+
 ## 0.2.11 — 2026-12-31
 
 Reset (Ctrl+R) starts the game again. It used to leave a black screen, and the
