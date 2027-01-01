@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.13 — 2027-01-01
+
+In-game saves are now written to disk a few seconds after you save. They were
+written only when the game was closed normally, so a game that was ended from
+the Task Manager, crashed or lost power lost every save of that session.
+
+With AUTOSAVE on, the place where you are is now also kept once a minute while
+you play. It was kept only when the game was closed normally. If the game is
+cut off, the next start goes on from there.
+An old AUTOSAVE no longer brings back an older in-game save.
+
+Your settings, saves and save states are kept.
+
 ## 0.2.12 — 2026-12-31
 
 The game could stop for about a tenth of a second the first time a Mode 7

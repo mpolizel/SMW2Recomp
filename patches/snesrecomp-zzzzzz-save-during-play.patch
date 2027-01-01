@@ -1,0 +1,289 @@
+--- a/runner/src/desktop/host_main.c
++++ b/runner/src/desktop/host_main.c
+@@ -24,6 +24,8 @@
+ #ifdef _WIN32
+ #include <windows.h>
+ #include <direct.h>
++#include <io.h>
++#include <sys/stat.h>
+ #else
+ #include <sys/stat.h>
+ #include <sys/types.h>
+@@ -2791,6 +2793,234 @@
+ #endif
+ }
+ 
++/* ── Saves on disk while playing ──────────────────────────────────────────
++ *
++ * The battery save used to reach save.srm only on a normal exit, and so did
++ * Autosave's state: a game that was killed, crashed or lost power took every
++ * in-game save of the session with it. Now save.srm is written a moment after
++ * the game saves. With Autosave on a state goes along, plus once a minute, to
++ * autosave.sav: not to slot 0, where a player may keep a state of their own
++ * during the session. A normal exit writes slot 0 as before and removes it.
++ *
++ * Some games keep scratch data in the same memory, so the memory is watched in
++ * 256-byte blocks: a write is due when a block changed and then held still.
++ * Scratch blocks never hold still and ask for nothing. The bytes are copied
++ * between two frames and a short-lived thread does the disk work, which may
++ * wait for the disk. Not used in netplay, whose sessions own their saves. */
++enum { kKeepBlock = 256 };
++#define KEEP_SCAN_SECONDS 0.5
++#define KEEP_WRITE_GAP_SECONDS 5.0
++#define KEEP_AUTOSAVE_SECONDS 60.0
++
++static struct {
++  uint8 *seen;          /* the memory as of the last scan */
++  uint8 *block;         /* 0 idle, 1 just changed, 2 held still for one scan */
++  int size;
++  bool due;             /* a finished save waits for its turn to be written */
++  double scan_at, write_at, autosave_at;
++  unsigned writes, failures;
++  SDL_Thread *thread;
++  SDL_atomic_t busy;
++  /* the thread's job */
++  uint8 *sram, *state;
++  size_t sram_size, state_size;
++  char sram_path[128], state_path[128];
++  bool backup, backup_done, sram_ok, state_ok;
++} g_keep;
++
++static void KeepAutosavePath(char *buf, size_t size) {
++  snprintf(buf, size, "%s/autosave.sav", RtlSaveRoot());
++}
++
++/* Write beside the file, flush, then swap it in: a kill at any point leaves
++ * either the old file or the new one. */
++static bool KeepReplaceFile(const char *path, const uint8 *bytes, size_t size) {
++  char tmp[160];
++  snprintf(tmp, sizeof(tmp), "%s.new", path);
++  FILE *f = fopen(tmp, "wb");
++  if (!f) return false;
++  bool ok = fwrite(bytes, 1, size, f) == size && fflush(f) == 0;
++#ifdef _WIN32
++  ok = ok && _commit(_fileno(f)) == 0;
++#else
++  ok = ok && fsync(fileno(f)) == 0;
++#endif
++  ok = fclose(f) == 0 && ok;
++#ifdef _WIN32
++  ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
++#else
++  ok = ok && rename(tmp, path) == 0;
++#endif
++  if (!ok) remove(tmp);
++  return ok;
++}
++
++static bool KeepCopyFile(const char *from, const char *to) {
++  FILE *f = fopen(from, "rb");
++  if (!f) return true;   /* nothing to keep yet */
++  uint8 *bytes = NULL;
++  long size = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
++  bool ok = size >= 0 && !fseek(f, 0, SEEK_SET) && (bytes = malloc((size_t)size + 1)) != NULL &&
++            fread(bytes, 1, (size_t)size, f) == (size_t)size;
++  fclose(f);
++  ok = ok && KeepReplaceFile(to, bytes, (size_t)size);
++  free(bytes);
++  return ok;
++}
++
++static int SDLCALL KeepWorker(void *unused) {
++  (void)unused;
++  /* The state first: cut off in between, it still holds the same save. */
++  g_keep.state_ok = !g_keep.state ||
++      KeepReplaceFile(g_keep.state_path, g_keep.state, g_keep.state_size);
++  g_keep.sram_ok = true;
++  if (g_keep.sram) {
++    /* save.srm.bak stays the save from before this session, as it was when
++     * the file was written once per session. */
++    if (g_keep.backup) {
++      char bak[160];
++      snprintf(bak, sizeof(bak), "%s.bak", g_keep.sram_path);
++      g_keep.sram_ok = KeepCopyFile(g_keep.sram_path, bak);
++    }
++    g_keep.sram_ok = g_keep.sram_ok &&
++        KeepReplaceFile(g_keep.sram_path, g_keep.sram, g_keep.sram_size);
++  }
++  SDL_AtomicSet(&g_keep.busy, 0);
++  return 0;
++}
++
++/* Collect a finished job. With wait, also one still running. */
++static void KeepFinish(bool wait) {
++  if (!g_keep.thread || (!wait && SDL_AtomicGet(&g_keep.busy))) return;
++  SDL_WaitThread(g_keep.thread, NULL);
++  g_keep.thread = NULL;
++  if (g_keep.sram && g_keep.sram_ok) {
++    g_keep.backup_done = true;
++    if (!g_keep.writes++)
++      host_report_breadcrumb("in-game save written to disk: %s", g_keep.sram_path);
++  }
++  if (!g_keep.sram_ok || !g_keep.state_ok) {
++    if (!g_keep.failures++)
++      host_report_breadcrumb("could not write %s", g_keep.sram_ok ? g_keep.state_path
++                                                                 : g_keep.sram_path);
++    if (!g_keep.sram_ok) g_keep.due = true;   /* again after the usual gap */
++  }
++  free(g_keep.sram);
++  free(g_keep.state);
++  g_keep.sram = g_keep.state = NULL;
++}
++
++/* After RtlReadSram: what the disk holds is what the scans compare with. */
++static void KeepStart(void) {
++  const double now = MonotonicSeconds();
++  g_keep.scan_at = now;
++  g_keep.write_at = now - KEEP_WRITE_GAP_SECONDS;
++  g_keep.autosave_at = now;
++  if (!g_sram || g_sram_size <= 0) return;
++  g_keep.seen = malloc((size_t)g_sram_size);
++  g_keep.block = calloc((size_t)g_sram_size / kKeepBlock + 1, 1);
++  if (!g_keep.seen || !g_keep.block) return;
++  memcpy(g_keep.seen, g_sram, (size_t)g_sram_size);
++  g_keep.size = g_sram_size;
++}
++
++/* Between two frames, after the frame is on its way to the screen. */
++static void KeepTick(void) {
++  const double now = MonotonicSeconds();
++  if (now - g_keep.scan_at < KEEP_SCAN_SECONDS) return;
++  g_keep.scan_at = now;
++  KeepFinish(false);
++  for (int at = 0, b = 0; at < g_keep.size && g_keep.size == g_sram_size; at += kKeepBlock, ++b) {
++    const size_t n = (size_t)(g_keep.size - at < kKeepBlock ? g_keep.size - at : kKeepBlock);
++    if (memcmp(g_keep.seen + at, g_sram + at, n)) {
++      memcpy(g_keep.seen + at, g_sram + at, n);
++      g_keep.block[b] = 1;
++    } else if (g_keep.block[b] && ++g_keep.block[b] > 2) {
++      g_keep.block[b] = 0;
++      g_keep.due = true;
++    }
++  }
++  const bool sram = g_keep.due && now - g_keep.write_at >= KEEP_WRITE_GAP_SECONDS;
++  const bool state = g_config.autosave && (sram || now - g_keep.autosave_at >= KEEP_AUTOSAVE_SECONDS);
++  if (g_keep.thread || (!sram && !state)) return;
++  if (sram) {
++    g_keep.due = false;
++    g_keep.write_at = now;
++    if (!(g_keep.sram = malloc((size_t)g_sram_size))) return;
++    memcpy(g_keep.sram, g_sram, (size_t)g_sram_size);
++    g_keep.sram_size = (size_t)g_sram_size;
++    RtlSramFilePath(g_keep.sram_path, sizeof(g_keep.sram_path));
++    g_keep.backup = !g_keep.backup_done;
++  }
++  if (state) {
++    g_keep.autosave_at = now;
++    const size_t cap = RtlSaveSnapshotToMemory(NULL, 0);
++    if (cap && (g_keep.state = malloc(cap)) != NULL &&
++        !(g_keep.state_size = RtlSaveSnapshotToMemory(g_keep.state, cap))) {
++      free(g_keep.state);
++      g_keep.state = NULL;
++    }
++    KeepAutosavePath(g_keep.state_path, sizeof(g_keep.state_path));
++  }
++  if (!g_keep.sram && !g_keep.state) return;
++  RtlEnsureSaveDir();
++  SDL_AtomicSet(&g_keep.busy, 1);
++  g_keep.thread = SDL_CreateThread(KeepWorker, "snes-save-writer", NULL);
++  if (!g_keep.thread) {
++    KeepWorker(NULL);
++    free(g_keep.sram);
++    free(g_keep.state);
++    g_keep.sram = g_keep.state = NULL;
++  }
++}
++
++/* The last write of the session. */
++static void KeepStop(void) {
++  KeepFinish(true);
++  char path[128];
++  RtlSramFilePath(path, sizeof(path));
++  /* RtlWriteSram turns the current file into save.srm.bak; after a write of
++   * ours that would be this session's own save, not the one before it. */
++  if (!g_keep.backup_done || !g_sram || g_sram_size <= 0 ||
++      !KeepReplaceFile(path, g_sram, (size_t)g_sram_size))
++    RtlWriteSram();
++  if (g_keep.writes)
++    host_report_breadcrumb("in-game saves written while playing: %u", g_keep.writes);
++  free(g_keep.seen);
++  free(g_keep.block);
++  memset(&g_keep, 0, sizeof(g_keep));
++}
++
++/* Modification time, 0 when there is no such file. */
++static int64_t KeepFileTime(const char *path) {
++  struct stat st;
++  return stat(path, &st) ? 0 : (int64_t)st.st_mtime;
++}
++
++/* Autosave at start: the newest of slot 0 (a normal exit) and autosave.sav (a
++ * session that was cut off). A state brings its own copy of the battery save,
++ * so when save.srm is clearly newer than both (Autosave was off for a while,
++ * or the player imported a save) the game starts normally instead. */
++static void ResumeAutosave(void) {
++  char srm[128], slot[128], cut[128];
++  RtlSramFilePath(srm, sizeof(srm));
++  RtlSaveSlotPath(0, slot, sizeof(slot));
++  KeepAutosavePath(cut, sizeof(cut));
++  const int64_t slot_time = KeepFileTime(slot), cut_time = KeepFileTime(cut);
++  const int64_t newest = cut_time > slot_time ? cut_time : slot_time;
++  if (!newest) return;
++  if (g_sram && g_sram_size > 0 && KeepFileTime(srm) > newest + 10) {
++    host_report_breadcrumb("autosave not resumed: the in-game save is newer");
++    return;
++  }
++  if (cut_time > slot_time && RtlLoadSnapshot(cut)) {
++    host_report_breadcrumb("autosave resumed after a cut-off session: %s", cut);
++    GameReset();
++    return;
++  }
++  HandleCommand(kKeys_Load + 0, true);
++}
++
+ /* ── Crash pipeline ───────────────────────────────────────────────────────── */
+ 
+ static void dump_cpu_state(void) {
+@@ -4415,8 +4645,8 @@
+   OverlaySelftestPadAttach();
+   OpenAllGamepads();
+ 
+-  if (g_config.autosave && !g_netplay_session)
+-    HandleCommand(kKeys_Load + 0, true);
++  if (!g_netplay_session) KeepStart();
++  if (g_config.autosave && !g_netplay_session) ResumeAutosave();
+ 
+   /* --resume-state: the in-game launcher restarted this game to apply a
+    * setting a live session cannot take, and saved the moment it left. The
+@@ -4997,6 +5227,7 @@
+       ++presentations;
+       snes_host_clock_presentation_done(&video_clock, presented_at);
+     }
++    if (!g_netplay_session) KeepTick();
+     NotePerformance(frameCtr, false);
+     if (run_frames && frameCtr >= run_frames) {
+       running = false;
+@@ -5049,15 +5280,21 @@
+           g_timings[i].maximum * 1000, g_timings[i].maximum_frame);
+   }
+ 
+-  if (g_config.autosave && !g_netplay_session)
++  if (g_config.autosave && !g_netplay_session) {
++    char cut[128], slot[128];
++    KeepFinish(true);
+     HandleCommand(kKeys_Save + 0, true);
++    KeepAutosavePath(cut, sizeof(cut));
++    RtlSaveSlotPath(0, slot, sizeof(slot));
++    if (KeepFileTime(slot) >= KeepFileTime(cut)) remove(cut);
++  }
+   /* A live config change made in-game -- a hotkey, a snesrecomp_set_* helper,
+    * or a dependent game's own menu -- survives the session, like the
+    * launcher's. */
+   if (g_config_dirty)
+     WriteConfigFile(g_active_config_file);
+ 
+-  if (!g_netplay_session) RtlWriteSram();
++  if (!g_netplay_session) KeepStop();
+ #if defined(SNES_HAS_LOBBY_CLIENT)
+   /* Reopen the launcher from a clean process. No match state is resumed and
+    * offline mod selections are already the durable on-disk plan. */
